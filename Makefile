@@ -46,7 +46,8 @@ uninstall:
 
 dist: clean
 	mkdir -p lola-$(VERSION)
-	cp LICENSE Makefile README lolarc lola.h $(SRC) lola-$(VERSION)
+	cp LICENSE.md Makefile README.md screenshot.png example_lolarc lola.h \
+	    $(SRC) lola-$(VERSION)
 	tar -cf - lola-$(VERSION) | gzip > lola-$(VERSION).tar.gz
 	rm -rf lola-$(VERSION)
 
