@@ -347,9 +347,7 @@ setstate(Client *c, Atom a, long action)
 	} else if (a == atom[NetAbove]) {
 		setabove(c, want(c->above, action));
 	} else if (a == atom[NetAttention]) {
-		c->urgent = c != sel && want(c->urgent, action);
-		setborder(c);
-		ewmhstate(c);
+		seturgent(c, want(c->urgent, action));
 	}
 }
 
@@ -394,6 +392,11 @@ clientmessage(XEvent *e)
 	} else if (!c) {
 		return;
 	} else if (t == atom[NetActive]) {
+		/* in a game, a program (1) may not pull you out. Tools may */
+		if (c != sel && l[0] == 1 && ingame()) {
+			seturgent(c, 1);
+			return;
+		}
 		if (c->hidden)
 			unhide(c);
 		else if (!visible(c))
