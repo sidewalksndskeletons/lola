@@ -446,19 +446,34 @@ manage(Window w, int adopt)
 	XMapWindow(dpy, w);
 	if (adopt)
 		return;
-	/* do not steal the keyboard from a fullscreen game */
-	if (sel && sel->fullscreen && t != sel) {
+	/* do not steal the keyboard from a game. Its own dialogs may come */
+	if (t != sel && ingame()) {
 		wc.sibling = sel->win;
 		wc.stack_mode = Below;
 		XConfigureWindow(dpy, w, CWSibling | CWStackMode, &wc);
 		restack();
-		c->urgent = 1;
-		setborder(c);
-		ewmhstate(c);
+		seturgent(c, 1);
 		return;
 	}
 	focus(c);
 	raiseclient(c);
+}
+
+/*
+ * is a fullscreen game on, that holds the mouse? Games lock the mouse
+ * with a grab. We try to grab it too: if we can not, someone has it.
+ * A fullscreen terminal or video holds nothing, so it is no game.
+ */
+int
+ingame(void)
+{
+	if (!sel || !sel->fullscreen)
+		return 0;
+	if (XGrabPointer(dpy, root, False, 0, GrabModeAsync, GrabModeAsync,
+	                 None, None, CurrentTime) != GrabSuccess)
+		return 1;
+	XUngrabPointer(dpy, CurrentTime);
+	return 0;
 }
 
 void
@@ -720,6 +735,15 @@ todesk(Client *c, int n)
 	ewmhstate(c);
 }
 
+/* turn the "look at me" color on or off. The focused window needs none */
+void
+seturgent(Client *c, int on)
+{
+	c->urgent = on && c != sel;
+	setborder(c);
+	ewmhstate(c);
+}
+
 void
 updateurgent(Client *c)
 {
@@ -727,9 +751,6 @@ updateurgent(Client *c)
 
 	if (!h)
 		return;
-	if (c != sel)
-		c->urgent = (h->flags & XUrgencyHint) != 0;
+	seturgent(c, (h->flags & XUrgencyHint) != 0);
 	XFree(h);
-	setborder(c);
-	ewmhstate(c);
 }
