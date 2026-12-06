@@ -20,7 +20,7 @@ desktops 6
 gap 28 0 0 0
 
 # Looks
-font "JetBrains Mono:size=10"
+font "JetBrains Mono:size=11"
 borderwidth 5
 color active     "#62616F"
 color inactive   "#2D2D38"
