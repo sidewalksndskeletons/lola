@@ -135,6 +135,8 @@ void cycle(int dir);
 void showdesk(int n);
 void todesk(Client *c, int n);
 void updateurgent(Client *c);
+void seturgent(Client *c, int on);
+int ingame(void);
 
 /* menu.c */
 void menusetup(void);
