@@ -1,86 +1,124 @@
-# ~/.lolarc
+# Example ~/.lolarc
+#
+# Copy this file to ~/.lolarc and change what you like.
+# lola reads it when it starts. To read it again, press 4S-r
+# or run: pkill -HUP lola
+#
+# Every line here is already the default. You only need the lines
+# you want to change. Lines that start with # are comments.
 
-# General settings
-unbind-key all
+# Font, in fontconfig format. Try "fc-list" to see your fonts.
+# lola uses only this font. Letters it does not have show as boxes.
+font "monospace:size=10"
 
-# "mouse" focuses the window under the mouse. "click" is the rio way.
-focus mouse
+# Sizes in pixels.
+borderwidth 4
+menuborder 2
+moveamount 20
 
-# Menus: "click" to click an item, "release" to hold the button,
-# move to an item and let go. Letting go outside the menu closes it.
-menuselect release
+# Space around the text in menus, in pixels:
+# left and right, then top and bottom. Smaller is more compact.
+menupadding 16 2
 
-# Mouse move and resize updates a second. 60 for a 60 Hz screen.
-dragrate 200
+# How many desktops (1 to 32).
+desktops 4
 
-# Enter how many desktops/workspaces you want.
-desktops 6
+# Names for the desktops, for bars and pagers. Without names
+# they are called 1, 2, 3 and so on.
+# desktopnames web code chat games
 
-# Set gaps
-gap 28 0 0 0
+# "click" to focus a window when you click it (like rio),
+# "mouse" to focus the window under the mouse.
+focus click
 
-# Looks
-font "JetBrains Mono:size=11"
-borderwidth 5
-color active     "#62616F"
-color inactive   "#2D2D38"
-color urgent     "#C39A78"
-color background none
+# How to pick a menu item with the mouse:
+# "click" to click once to open a menu, then click an item.
+# "release" to hold the button, move to an item and let go.
+# Letting go outside the menu closes it.
+menuselect click
 
-# Menu looks. "menufg" is the color of the selected line,
-# and the menu border is as wide as the window border.
-color menubg     "#22222C"
-color menufg     "#D0CFD9"
-color menuselbg  "#77778B"
-color menuselfg  "#B7B6CC"
-color menuborder "#77778B"
-menuborder 5
-# Space around menu text in pixels: left/right, top/bottom.
-menupadding 4 1
+# When you move or resize a window with the mouse, the box follows
+# the mouse at most this many times a second. 60 fits a 60 Hz screen,
+# use 144 for a 144 Hz screen.
+dragrate 60
 
-### Keybinds
+# Space to keep free at the edges: top bottom left right.
+# lola does not ask bars how big they are, so if you use one, put
+# its height here. For a 28 pixel bar at the top: gap 28 0 0 0
+# Maximized and new windows stay out of it.
+gap 0 0 0 0
 
-# The terminal for 4-e and for New in the right-click menu.
-terminal mlterm
+# The terminal that New and the "terminal" function start.
+terminal xterm
 
-# General keybinds (4 = Super, M = Alt, S = Shift)
-bind-key 4-e terminal
+# Colors: a name like "red", or "#rrggbb".
+# Use "color background none" to keep your own wallpaper.
+color active "#55aaaa"
+color inactive "#9eeeee"
+color urgent "#dd5555"
+color background "#777777"
+color menubg "#eaffea"
+color menufg "#000000"
+color menuselbg "#448844"
+color menuselfg "#eaffea"
+color menuborder "#88cc88"
 
-# Type a program name and press Return (like cwm's menu-exec).
-bind-key 4-d exec-menu
+# Entries in the app menu (middle click on the desktop):
+# a name, then the command. There are none by default.
+# command xterm xterm
+# command "Web Browser" firefox
+# command Steam steam
 
-# Screenshot. lola runs commands with sh already.
-bind-key F10 "sst -s - | xclip -selection clipboard -t image/png -i"
-bind-key 4-q close
-bind-key 4-f fullscreen
-bind-key 4-r restart
-bind-key 4S-q quit
-bind-key M-Tab cycle
-bind-key MS-Tab rcycle
-bind-key 4-c center
-
-# Desktop keybinds
-bind-key 4-1  desktop-1
-bind-key 4S-1 window-to-desktop-1
-bind-key 4-2  desktop-2
-bind-key 4S-2 window-to-desktop-2
-bind-key 4-3  desktop-3
-bind-key 4S-3 window-to-desktop-3
-bind-key 4-4  desktop-4
-bind-key 4S-4 window-to-desktop-4
-bind-key 4-5  desktop-5
-bind-key 4S-5 window-to-desktop-5
-bind-key 4-6  desktop-6
-bind-key 4S-6 window-to-desktop-6
-
-# Back to the desktop you were on before.
-bind-key 4-Tab desktop-last
-
-# Mouse binds
+# Mouse buttons. 1 left, 2 middle, 3 right, 4 and 5 the wheel.
+# Without a modifier they work on the desktop.
+# With a modifier they work over windows too.
+bind-mouse 1 window-menu
+bind-mouse 2 app-menu
+bind-mouse 3 menu
 bind-mouse 4-1 window-move
+bind-mouse 4-2 menu
 bind-mouse 4-3 window-resize
 
-# Menu commands
-command Brave    "sh /home/swasmi/debian-sid/apps/brave"
-command Mocktail "sh /home/swasmi/debian-sid/apps/mocktail"
-command Steam    "sh /home/swasmi/debian-sid/apps/steam"
+# Keys. Modifiers come before the dash:
+#   4 = Super (the Windows key)   S = Shift
+#   C = Control                   M = Alt
+# The key name is an X keysym, like Return, Tab, a, F1, Left.
+bind-key 4-Return terminal
+bind-key 4-d exec-menu
+bind-key 4-q close
+bind-key 4-h hide
+bind-key 4-f fullscreen
+bind-key 4-m maximize
+bind-key 4-c center
+# bind-key 4-a above
+bind-key 4-Tab cycle
+bind-key 4S-Tab rcycle
+bind-key 4-Left move-left
+bind-key 4-Right move-right
+bind-key 4-Up move-up
+bind-key 4-Down move-down
+bind-key 4S-Left resize-left
+bind-key 4S-Right resize-right
+bind-key 4S-Up resize-up
+bind-key 4S-Down resize-down
+bind-key 4-1 desktop-1
+bind-key 4-2 desktop-2
+bind-key 4-3 desktop-3
+bind-key 4-4 desktop-4
+# bind-key 4-grave desktop-last
+bind-key 4S-1 window-to-desktop-1
+bind-key 4S-2 window-to-desktop-2
+bind-key 4S-3 window-to-desktop-3
+bind-key 4S-4 window-to-desktop-4
+bind-key 4S-r reload
+bind-key 4CS-r restart
+bind-key 4S-q quit
+
+# Anything that is not a function name is a command to run:
+# bind-key 4-d dmenu_run
+# bind-key 4-p "scrot ~/shot.png"
+
+# Remove one binding, or all of them:
+# unbind-key 4-q
+# unbind-key all
+# unbind-mouse all
