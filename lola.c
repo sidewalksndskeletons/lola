@@ -210,8 +210,7 @@ maprequest(XEvent *e)
 	} else if (c->hidden) {
 		unhide(c);
 	} else if (!visible(c)) {
-		c->urgent = 1;
-		ewmhstate(c);
+		seturgent(c, 1);
 	}
 }
 
