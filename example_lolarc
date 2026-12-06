@@ -1,0 +1,86 @@
+# ~/.lolarc
+
+# General settings
+unbind-key all
+
+# "mouse" focuses the window under the mouse. "click" is the rio way.
+focus mouse
+
+# Menus: "click" to click an item, "release" to hold the button,
+# move to an item and let go. Letting go outside the menu closes it.
+menuselect release
+
+# Mouse move and resize updates a second. 60 for a 60 Hz screen.
+dragrate 200
+
+# Enter how many desktops/workspaces you want.
+desktops 6
+
+# Set gaps
+gap 28 0 0 0
+
+# Looks
+font "JetBrains Mono:size=10"
+borderwidth 5
+color active     "#62616F"
+color inactive   "#2D2D38"
+color urgent     "#C39A78"
+color background none
+
+# Menu looks. "menufg" is the color of the selected line,
+# and the menu border is as wide as the window border.
+color menubg     "#22222C"
+color menufg     "#D0CFD9"
+color menuselbg  "#77778B"
+color menuselfg  "#B7B6CC"
+color menuborder "#77778B"
+menuborder 5
+# Space around menu text in pixels: left/right, top/bottom.
+menupadding 4 1
+
+### Keybinds
+
+# The terminal for 4-e and for New in the right-click menu.
+terminal mlterm
+
+# General keybinds (4 = Super, M = Alt, S = Shift)
+bind-key 4-e terminal
+
+# Type a program name and press Return (like cwm's menu-exec).
+bind-key 4-d exec-menu
+
+# Screenshot. lola runs commands with sh already.
+bind-key F10 "sst -s - | xclip -selection clipboard -t image/png -i"
+bind-key 4-q close
+bind-key 4-f fullscreen
+bind-key 4-r restart
+bind-key 4S-q quit
+bind-key M-Tab cycle
+bind-key MS-Tab rcycle
+bind-key 4-c center
+
+# Desktop keybinds
+bind-key 4-1  desktop-1
+bind-key 4S-1 window-to-desktop-1
+bind-key 4-2  desktop-2
+bind-key 4S-2 window-to-desktop-2
+bind-key 4-3  desktop-3
+bind-key 4S-3 window-to-desktop-3
+bind-key 4-4  desktop-4
+bind-key 4S-4 window-to-desktop-4
+bind-key 4-5  desktop-5
+bind-key 4S-5 window-to-desktop-5
+bind-key 4-6  desktop-6
+bind-key 4S-6 window-to-desktop-6
+
+# Back to the desktop you were on before.
+bind-key 4-Tab desktop-last
+
+# Mouse binds
+bind-mouse 4-1 window-move
+bind-mouse 4-3 window-resize
+
+# Menu commands
+command Brave    "sh /home/swasmi/debian-sid/apps/brave"
+command Mocktail "sh /home/swasmi/debian-sid/apps/mocktail"
+command Steam    "sh /home/swasmi/debian-sid/apps/steam"
