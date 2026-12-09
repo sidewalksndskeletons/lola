@@ -59,7 +59,7 @@ geom(Client *c, Rect *r)
 	r->h = h + 2 * bw;
 }
 
-Rect
+static Rect
 clientmon(Client *c)
 {
 	Rect r;
@@ -107,7 +107,7 @@ deldock(Window w)
 }
 
 /* put a window at r (outer size), keeping its size hints */
-void
+static void
 place(Client *c, Rect r)
 {
 	XSizeHints h;
@@ -269,11 +269,15 @@ layer(Window *w, unsigned int i, unsigned int n)
 		return -1;	/* on another desktop: showdesk() does it */
 	if (c->fullscreen && !covered(w, i, n))
 		return 3;
+	/* a window got in front of the game you play: not for long */
+	if (c == sel && c->fullscreen && ingame())
+		return 4;
 	return c->above ? 1 : 0;
 }
 
 /*
  * put the shown windows in layers. From the top:
+ * 4 a game that holds the mouse, if a window got in front of it,
  * 3 fullscreen windows with nothing in front of them,
  * 2 bars, 1 windows that stay on top, 0 the rest.
  * Inside a layer the order stays the same.
@@ -299,7 +303,7 @@ restack(void)
 				for (j = 0; j < n; j++)
 					if (w[j] == c->trans)
 						lay[i] = MAX(lay[i], lay[j]);
-		for (l = 3; l >= 0; l--)
+		for (l = 4; l >= 0; l--)
 			for (i = n; i > 0; i--)
 				if (lay[i - 1] == l)
 					top[k++] = w[i - 1];
@@ -317,10 +321,12 @@ raiseclient(Client *c)
 {
 	Client *t;
 
-	XRaiseWindow(dpy, c->win);
-	for (t = clients; t; t = t->next)
-		if (t->trans == c->win && visible(t))
-			XRaiseWindow(dpy, t->win);
+	if (c == sel || !ingame()) {	/* not in front of your game */
+		XRaiseWindow(dpy, c->win);
+		for (t = clients; t; t = t->next)
+			if (t->trans == c->win && visible(t))
+				XRaiseWindow(dpy, t->win);
+	}
 	restack();
 }
 
@@ -347,13 +353,13 @@ void
 manage(Window w, int adopt)
 {
 	XWindowAttributes wa;
-	XWindowChanges wc;
+	XWMHints *h;
 	Window tw = None, dw;
 	Client *c, *t = NULL, **p;
 	Rect r, m;
 	long v, type[8];
 	unsigned int du;
-	int di, nt, b = conf.borderwidth;
+	int di, nt, behind, b = conf.borderwidth;
 
 	if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect ||
 	    wintoclient(w))
@@ -362,8 +368,8 @@ manage(Window w, int adopt)
 	nt = getcards(w, atom[NetWMType], type, 8);
 	if (inlist(type, nt, atom[NetTypeDock])) {
 		adddock(w);
-		XMapRaised(dpy, w);
-		restack();	/* not in front of a fullscreen window */
+		restack();	/* before it shows: behind fullscreen windows */
+		XMapWindow(dpy, w);
 		return;
 	}
 	if (inlist(type, nt, atom[NetTypeNotification])) {
@@ -388,10 +394,15 @@ manage(Window w, int adopt)
 	}
 	if (adopt) {
 		if (getcard(w, atom[NetWMDesk], &v))
-			c->desk = (v & 0xffffffff) == 0xffffffff ? STICKY : v;
+			c->desk = v;	/* 0xffffffff comes as -1, STICKY */
 		if (c->desk >= conf.desktops)
 			c->desk = conf.desktops - 1;
+		else if (c->desk < 0 && c->desk != STICKY)
+			c->desk = 0;
 		c->hidden = getcard(w, atom[WMState], &v) && v == IconicState;
+	} else if ((h = XGetWMHints(dpy, w))) {	/* it may ask to start hidden */
+		c->hidden = (h->flags & StateHint) && h->initial_state == IconicState;
+		XFree(h);
 	}
 	for (p = &clients; *p; p = &(*p)->next)
 		;
@@ -432,6 +443,7 @@ manage(Window w, int adopt)
 		setfullscreen(c, 1);
 	ewmhdesk(c);
 	ewmhclientlist();
+	ewmhstacking();
 
 	if (!visible(c)) {
 		setstate(c, c->hidden ? IconicState : NormalState);
@@ -443,20 +455,17 @@ manage(Window w, int adopt)
 		return;
 	}
 	setstate(c, NormalState);
-	XMapWindow(dpy, w);
-	if (adopt)
-		return;
-	/* do not steal the keyboard from a game. Its own dialogs may come */
-	if (t != sel && ingame()) {
-		wc.sibling = sel->win;
-		wc.stack_mode = Below;
-		XConfigureWindow(dpy, w, CWSibling | CWStackMode, &wc);
+	/* do not steal the keyboard from a game. Its own dialogs may come.
+	 * The window goes behind the game before it shows: no blink */
+	behind = !adopt && t != sel && ingame();
+	if (behind)
 		restack();
+	XMapWindow(dpy, w);
+	if (behind) {
 		seturgent(c, 1);
-		return;
+	} else if (!adopt) {
+		activate(c);
 	}
-	focus(c);
-	raiseclient(c);
 }
 
 /*
@@ -526,15 +535,13 @@ closeclient(Client *c)
 void
 hide(Client *c)
 {
-	int was = visible(c);
-
 	if (c->hidden)
 		return;
-	c->hidden = 1;
-	if (was) {
+	if (visible(c)) {
 		c->ignore++;
 		XUnmapWindow(dpy, c->win);
 	}
+	c->hidden = 1;
 	setstate(c, IconicState);
 	ewmhstate(c);
 	restack();
@@ -542,48 +549,24 @@ hide(Client *c)
 		refocus();
 }
 
-/* bring a hidden window back, on this desktop */
+/* go to a window: show it, give it the keyboard, bring it up.
+ * A hidden one comes back on this desktop */
 void
-unhide(Client *c)
+activate(Client *c)
 {
-	c->hidden = 0;
-	if (c->desk != STICKY)
-		c->desk = curdesk;
-	XMapWindow(dpy, c->win);
-	setstate(c, NormalState);
-	ewmhdesk(c);
+	if (c->hidden) {
+		c->hidden = 0;
+		if (c->desk != STICKY)
+			c->desk = curdesk;
+		XMapWindow(dpy, c->win);
+		setstate(c, NormalState);
+		ewmhdesk(c);
+		ewmhstate(c);
+	} else if (!visible(c)) {
+		showdesk(c->desk);
+	}
 	focus(c);
 	raiseclient(c);
-}
-
-void
-setfullscreen(Client *c, int on)
-{
-	Rect r;
-
-	if (on == c->fullscreen)
-		return;
-	if (on) {
-		geom(c, &c->oldfs);
-		r = clientmon(c);
-		c->fullscreen = 1;
-	} else {
-		c->fullscreen = 0;
-		r = c->oldfs;
-	}
-	setborder(c);
-	place(c, r);
-	raiseclient(c);
-	ewmhframe(c->win, on ? 0 : conf.borderwidth);
-	ewmhstate(c);
-}
-
-void
-setabove(Client *c, int on)
-{
-	c->above = on;
-	raiseclient(c);
-	ewmhstate(c);
 }
 
 /* size a maximized window to fit its monitor */
@@ -601,6 +584,38 @@ applymax(Client *c)
 		r.w = m.w;
 	}
 	place(c, r);
+}
+
+void
+setfullscreen(Client *c, int on)
+{
+	Rect r = c->oldfs;
+
+	if (on == c->fullscreen)
+		return;
+	if (on) {
+		geom(c, &c->oldfs);
+		r = clientmon(c);
+	}
+	c->fullscreen = on;
+	setborder(c);
+	/* back from fullscreen, a maximized window fits the space it has
+	 * now: the resolution or the gap may have changed */
+	if (!on && (c->maxv || c->maxh))
+		applymax(c);
+	else
+		place(c, r);
+	raiseclient(c);
+	ewmhframe(c->win, on ? 0 : conf.borderwidth);
+	ewmhstate(c);
+}
+
+void
+setabove(Client *c, int on)
+{
+	c->above = on;
+	raiseclient(c);
+	ewmhstate(c);
 }
 
 /* how: 1 vertical, 2 horizontal, 3 both */
@@ -683,10 +698,8 @@ cycle(int dir)
 		last = c;
 	}
 	c = dir > 0 ? (next ? next : first) : (prev ? prev : last);
-	if (c) {
-		focus(c);
-		raiseclient(c);
-	}
+	if (c)
+		activate(c);
 }
 
 void
@@ -709,7 +722,7 @@ showdesk(int n)
 			XUnmapWindow(dpy, c->win);
 		}
 	}
-	ewmhdesks();
+	setcard(root, atom[NetCurDesk], curdesk);
 	if (old != n || !sel)
 		refocus();
 }
@@ -739,7 +752,10 @@ todesk(Client *c, int n)
 void
 seturgent(Client *c, int on)
 {
-	c->urgent = on && c != sel;
+	on = on && c != sel;
+	if (on == c->urgent)
+		return;
+	c->urgent = on;
 	setborder(c);
 	ewmhstate(c);
 }
@@ -751,6 +767,7 @@ updateurgent(Client *c)
 
 	if (!h)
 		return;
-	seturgent(c, (h->flags & XUrgencyHint) != 0);
+	if (h->flags & XUrgencyHint)	/* focus clears it */
+		seturgent(c, 1);
 	XFree(h);
 }
