@@ -4,11 +4,10 @@
 #include <X11/extensions/Xrandr.h>
 #include <errno.h>
 #include <locale.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/select.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "lola.h"
@@ -41,22 +40,14 @@ die(const char *s)
 void
 spawn(const char *cmd)
 {
-	pid_t pid;
-
-	if (!cmd || !*cmd)
+	if (!cmd || !*cmd || fork() != 0)
 		return;
-	/* fork twice so we never have to reap the child */
-	if ((pid = fork()) == 0) {
-		if (fork() == 0) {
-			setsid();
-			close(ConnectionNumber(dpy));
-			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
-			_exit(127);
-		}
-		_exit(0);
-	}
-	if (pid > 0)
-		waitpid(pid, NULL, 0);
+	/* the program must be able to wait for its own children */
+	signal(SIGCHLD, SIG_DFL);
+	setsid();
+	close(ConnectionNumber(dpy));
+	execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+	_exit(127);
 }
 
 Rect
@@ -143,33 +134,35 @@ buttonpress(XEvent *e)
 {
 	XButtonEvent *ev = &e->xbutton;
 	Client *c = wintoclient(ev->window);
+	Binding *b = findbinding(1, ev->state, ev->button);
 
 	ptrx = ev->x_root;
 	ptry = ev->y_root;
 	if (!c) {
-		if (ev->window == root)
-			runbinding(1, ev->state, ev->button, NULL);
+		if (ev->window == root && b)
+			b->fn(NULL, &b->arg);
 		return;
 	}
-	focus(c);
-	raiseclient(c);
-	/* on windows, only bindings with a modifier count */
-	if (cleanmask(ev->state)) {
-		XAllowEvents(dpy, AsyncPointer, CurrentTime);
-		if (runbinding(1, ev->state, ev->button, c))
-			return;
-	}
-	XAllowEvents(dpy, ReplayPointer, CurrentTime);
+	activate(c);
+	/* on windows, only bindings with a modifier count. Other
+	 * clicks, like ctrl-click, go on to the window */
+	if (!cleanmask(ev->state))
+		b = NULL;
+	XAllowEvents(dpy, b ? AsyncPointer : ReplayPointer, CurrentTime);
+	if (b)
+		b->fn(c, &b->arg);
 }
 
 static void
 keypress(XEvent *e)
 {
 	XKeyEvent *ev = &e->xkey;
+	Binding *b = findbinding(0, ev->state, XLookupKeysym(ev, 0));
 
 	ptrx = ev->x_root;
 	ptry = ev->y_root;
-	runbinding(0, ev->state, XLookupKeysym(ev, 0), sel);
+	if (b)
+		b->fn(sel, &b->arg);
 }
 
 static void
@@ -183,6 +176,14 @@ configurerequest(XEvent *e)
 		sendconfig(c);
 		return;
 	}
+	/* no window may get in front of a game that holds the mouse */
+	if (c != sel && (ev->value_mask & CWStackMode) && ingame())
+		ev->value_mask &= ~(CWSibling | CWStackMode);
+	/* a maximized window keeps the sides that are maximized */
+	if (c && c->maxv)
+		ev->value_mask &= ~(CWY | CWHeight);
+	if (c && c->maxh)
+		ev->value_mask &= ~(CWX | CWWidth);
 	wc.x = ev->x;
 	wc.y = ev->y;
 	wc.width = ev->width;
@@ -207,9 +208,10 @@ maprequest(XEvent *e)
 
 	if (!c) {
 		manage(e->xmaprequest.window, 0);
-	} else if (c->hidden) {
-		unhide(c);
+	} else if (c->hidden && !ingame()) {
+		activate(c);
 	} else if (!visible(c)) {
+		/* on another desktop, or hidden while you play */
 		seturgent(c, 1);
 	}
 }
@@ -265,15 +267,17 @@ propertynotify(XEvent *e)
 static void
 mappingnotify(XEvent *e)
 {
+	unsigned int old = numlock;
 	Client *c;
 
 	XRefreshKeyboardMapping(&e->xmapping);
-	if (e->xmapping.request != MappingKeyboard &&
-	    e->xmapping.request != MappingModifier)
+	if (e->xmapping.request == MappingPointer)
 		return;
 	updatenumlock();
 	grabkeys();
-	for (c = clients; c; c = c->next)
+	/* the buttons only care which modifier num lock is. Some mice
+	 * send these often in games: do not grab them all again */
+	for (c = clients; numlock != old && c; c = c->next)
 		grabbuttons(c, c == sel);
 }
 
@@ -359,13 +363,16 @@ setup(void)
 	XSync(dpy, False);
 	XSetErrorHandler(xerror);
 
-	/* no SA_RESTART, so a signal wakes up select() */
+	/* no SA_RESTART, so a signal wakes up poll() */
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = onsignal;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGHUP, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
+	/* no zombies: from spawn(), or started by .xinitrc before lola */
+	sa.sa_handler = SIG_IGN;
+	sigaction(SIGCHLD, &sa, NULL);
 
 	if ((hasrandr = XRRQueryExtension(dpy, &rrbase, &err)))
 		XRRSelectInput(dpy, root, RRScreenChangeNotifyMask);
@@ -386,13 +393,15 @@ setup(void)
 	reload();
 	showdesk(v >= 0 && v < conf.desktops ? v : 0);
 
-	/* take over windows that are already there */
+	/* take over windows that are already there: shown ones, and the
+	 * hidden ones and those on other desktops from before a restart */
 	if (XQueryTree(dpy, root, &dw, &dw, &wins, &n)) {
 		for (i = 0; i < n; i++)
 			if (XGetWindowAttributes(dpy, wins[i], &wa) &&
 			    !wa.override_redirect &&
 			    (wa.map_state == IsViewable ||
-			     getcard(wins[i], atom[WMState], &v)))
+			     (getcard(wins[i], atom[WMState], &v) &&
+			      v != WithdrawnState)))
 				manage(wins[i], 1);
 		if (wins)
 			XFree(wins);
@@ -404,25 +413,21 @@ static void
 run(void)
 {
 	XEvent ev;
-	fd_set fds;
-	int fd = ConnectionNumber(dpy);
+	struct pollfd p;
 
+	p.fd = ConnectionNumber(dpy);
+	p.events = POLLIN;
 	while (running) {
-		while (running && XPending(dpy)) {
-			XNextEvent(dpy, &ev);
-			handle(&ev);
-		}
 		if (reloading) {
 			reloading = 0;
 			reload();
-			continue;
 		}
-		if (!running)
-			break;
-		FD_ZERO(&fds);
-		FD_SET(fd, &fds);
-		if (select(fd + 1, &fds, NULL, NULL, NULL) < 0 && errno != EINTR)
-			die("select failed");
+		if (XPending(dpy)) {
+			XNextEvent(dpy, &ev);
+			handle(&ev);
+		} else if (poll(&p, 1, -1) < 0 && errno != EINTR) {
+			die("poll failed");
+		}
 	}
 }
 
