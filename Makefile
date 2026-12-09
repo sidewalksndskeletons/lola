@@ -1,6 +1,6 @@
 .POSIX:
 
-VERSION = 0.7
+VERSION = 0.8
 PREFIX = /usr/local
 
 X11INC = /usr/X11R6/include
@@ -9,10 +9,12 @@ X11LIB = /usr/X11R6/lib
 FREETYPEINC = /usr/include/freetype2
 
 CC = cc
-CFLAGS = -std=c99 -Wall -Os -I$(X11INC) -I$(FREETYPEINC) \
-	-D_POSIX_C_SOURCE=200809L -DVERSION=\"$(VERSION)\"
-LDFLAGS = -L$(X11LIB)
+CFLAGS = -Wall -Os
+LDFLAGS =
 LDLIBS = -lX11 -lXft -lXrandr
+# lola needs these, so "make CFLAGS=-O2" still builds
+LOLAFLAGS = -std=c99 -I$(X11INC) -I$(FREETYPEINC) \
+	-D_POSIX_C_SOURCE=200809L -DVERSION=\"$(VERSION)\"
 
 SRC = lola.c client.c menu.c conf.c ewmh.c
 OBJ = lola.o client.o menu.o conf.o ewmh.o
@@ -20,18 +22,18 @@ OBJ = lola.o client.o menu.o conf.o ewmh.o
 all: lola
 
 lola: $(OBJ)
-	$(CC) $(LDFLAGS) -o lola $(OBJ) $(LDLIBS)
+	$(CC) $(LDFLAGS) -L$(X11LIB) -o lola $(OBJ) $(LDLIBS)
 
 lola.o: lola.c lola.h
-	$(CC) $(CFLAGS) -c lola.c
+	$(CC) $(LOLAFLAGS) $(CFLAGS) -c lola.c
 client.o: client.c lola.h
-	$(CC) $(CFLAGS) -c client.c
+	$(CC) $(LOLAFLAGS) $(CFLAGS) -c client.c
 menu.o: menu.c lola.h
-	$(CC) $(CFLAGS) -c menu.c
+	$(CC) $(LOLAFLAGS) $(CFLAGS) -c menu.c
 conf.o: conf.c lola.h
-	$(CC) $(CFLAGS) -c conf.c
+	$(CC) $(LOLAFLAGS) $(CFLAGS) -c conf.c
 ewmh.o: ewmh.c lola.h
-	$(CC) $(CFLAGS) -c ewmh.c
+	$(CC) $(LOLAFLAGS) $(CFLAGS) -c ewmh.c
 
 clean:
 	rm -f lola $(OBJ)
