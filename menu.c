@@ -16,7 +16,6 @@ static GC gc;
 static XftFont *font;
 static XftDraw *xd;
 static XftColor text[2];	/* text color, and of the selected item */
-static int hastext;
 static char *names;	/* program names in $PATH, one after another */
 static char **progs;	/* the same names, sorted, for the exec menu */
 static int nprogs;
@@ -37,7 +36,7 @@ menusetup(void)
 	                        InputOutput, CopyFromParent,
 	                        CWOverrideRedirect | CWSaveUnder | CWEventMask,
 	                        &wa);
-	gc =XCreateGC(dpy, menuwin, 0, NULL);
+	gc = XCreateGC(dpy, menuwin, 0, NULL);
 	xd = XftDrawCreate(dpy, menuwin, DefaultVisual(dpy, scr),
 	                   DefaultColormap(dpy, scr));
 	/* the sweep box is 4 thin windows */
@@ -64,6 +63,9 @@ menureload(void)
 	XftFont *f;
 	int i;
 
+	for (i = 0; font && i < 2; i++)	/* no font yet: no colors yet */
+		XftColorFree(dpy, DefaultVisual(dpy, scr),
+		             DefaultColormap(dpy, scr), &text[i]);
 	/* one font. letters it does not have show as boxes */
 	if (!(f = XftFontOpenName(dpy, scr, conf.font))) {
 		fprintf(stderr, "lola: cannot load font %s\n", conf.font);
@@ -75,12 +77,8 @@ menureload(void)
 			XftFontClose(dpy, font);
 		font = f;
 	}
-	for (i = 0; hastext && i < 2; i++)
-		XftColorFree(dpy, DefaultVisual(dpy, scr),
-		             DefaultColormap(dpy, scr), &text[i]);
 	textcolor(&text[0], conf.colors[ColMenuFg]);
 	textcolor(&text[1], conf.colors[ColMenuSelFg]);
-	hastext = 1;
 
 	XSetWindowBorderWidth(dpy, menuwin, conf.menuborder);
 	XSetWindowBorder(dpy, menuwin, colors[ColMenuBorder]);
@@ -98,30 +96,27 @@ textwidth(const char *s)
 	return g.xOff;
 }
 
+/* a box of 4 thin windows. too small: no box */
 static void
 outline(Rect r)
 {
+	static int shown;
 	int i, b = MAX(1, conf.borderwidth);
 
 	if (r.w <= 2 * b || r.h <= 2 * b) {
 		for (i = 0; i < 4; i++)
 			XUnmapWindow(dpy, box[i]);
+		shown = 0;
 		return;
 	}
 	XMoveResizeWindow(dpy, box[0], r.x, r.y, r.w, b);
 	XMoveResizeWindow(dpy, box[1], r.x, r.y + r.h - b, r.w, b);
 	XMoveResizeWindow(dpy, box[2], r.x, r.y, b, r.h);
 	XMoveResizeWindow(dpy, box[3], r.x + r.w - b, r.y, b, r.h);
-	for (i = 0; i < 4; i++)
+	/* raise them once: raising them each time moves all 4 around */
+	for (i = 0; !shown && i < 4; i++)
 		XMapRaised(dpy, box[i]);
-}
-
-static void
-nooutline(void)
-{
-	Rect r = { 0, 0, 0, 0 };
-
-	outline(r);
+	shown = 1;
 }
 
 /* take the mouse, and the keyboard too, so esc can stop things */
@@ -162,6 +157,13 @@ isesc(XEvent *ev)
 	return ev->type == KeyPress && XLookupKeysym(&ev->xkey, 0) == XK_Escape;
 }
 
+/* the mouse wheel. it picks nothing and ends nothing */
+static int
+iswheel(XEvent *ev)
+{
+	return ev->xbutton.button == Button4 || ev->xbutton.button == Button5;
+}
+
 /* height of one menu line */
 static int
 lineheight(void)
@@ -198,18 +200,19 @@ menu(const char **items, int n)
 	Window dw;
 	Rect m;
 	unsigned int du;
-	int i, x, y, w = 0, px, py, di, hi, ready = 0, done = 0;
+	int i, x, y, w = 0, px, py, di, hi, drawn = -2, ready = 0, done = 0;
 	int ih = lineheight(), b = conf.menuborder;
 
 	if (n <= 0)
 		return -1;
-	for (i = 0; i < n; i++)
-		w = MAX(w, textwidth(items[i]));
-	w += 2 * conf.menupad[0];
-
 	/* not under the pointer. no room? then left of it, or above */
 	XQueryPointer(dpy, root, &dw, &dw, &px, &py, &di, &di, &du);
 	m = monat(px, py);
+	/* only what fits on the screen */
+	n = MIN(n, MAX(1, (m.h - 2 * b) / ih));
+	for (i = 0; i < n; i++)
+		w = MAX(w, textwidth(items[i]));
+	w += 2 * conf.menupad[0];
 	x = px + 1;
 	y = py + 1;
 	if (x + w + 2 * b > m.x + m.w)
@@ -232,18 +235,22 @@ menu(const char **items, int n)
 			hi = (py - y) / ih;
 		if (done)
 			break;
-		drawmenu(items, n, w, ih, hi, 1);
+		/* the mouse moves a lot: draw only when the pick changes */
+		if (hi != drawn)
+			drawmenu(items, n, w, ih, hi, 1);
+		drawn = hi;
 		XMaskEvent(dpy, MOUSEMASK | ExposureMask | KeyPressMask, &ev);
-		if (isesc(&ev)) {
+		if (ev.type == Expose) {
+			drawn = -2;	/* draw it all again */
+		} else if (isesc(&ev)) {
 			hi = -1;
 			break;
 		} else if (ev.type == MotionNotify) {
 			px = ev.xmotion.x_root;
 			py = ev.xmotion.y_root;
 		} else if (ev.type == ButtonPress || ev.type == ButtonRelease) {
-			if (ev.xbutton.button == Button4 ||
-			    ev.xbutton.button == Button5)
-				continue;	/* the wheel does nothing here */
+			if (iswheel(&ev))
+				continue;
 			px = ev.xbutton.x_root;
 			py = ev.xbutton.y_root;
 			if (ev.type == ButtonPress)
@@ -257,15 +264,19 @@ menu(const char **items, int n)
 	return hi;
 }
 
-/* wait for a button to go down. returns 0 if esc was pressed */
+/* take the mouse and wait for a button to go down. 0: esc, let go */
 static int
-waitpress(XEvent *ev)
+waitpress(int cursor, XEvent *ev)
 {
+	if (!grab(cursor))
+		return 0;
 	for (;;) {
 		XMaskEvent(dpy, MOUSEMASK | KeyPressMask, ev);
-		if (isesc(ev))
+		if (isesc(ev)) {
+			ungrab();
 			return 0;
-		if (ev->type == ButtonPress)
+		}
+		if (ev->type == ButtonPress && !iswheel(ev))
 			return 1;
 	}
 }
@@ -288,6 +299,8 @@ nextdrag(int *x, int *y)
 			if (isesc(&ev))
 				return KeyPress;
 		} else if (ev.type != MotionNotify) {
+			if (iswheel(&ev))
+				continue;
 			*x = ev.xbutton.x_root;
 			*y = ev.xbutton.y_root;
 			return ev.type;
@@ -307,12 +320,8 @@ sweep(Rect *r)
 	XEvent ev;
 	int x0, y0, x, y, type = MotionNotify;
 
-	if (!grab(CurSweep))
+	if (!waitpress(CurSweep, &ev))
 		return 0;
-	if (!waitpress(&ev)) {
-		ungrab();
-		return 0;
-	}
 	x0 = x = ev.xbutton.x_root;
 	y0 = y = ev.xbutton.y_root;
 	for (;;) {
@@ -325,7 +334,7 @@ sweep(Rect *r)
 		outline(*r);
 		type = nextdrag(&x, &y);
 	}
-	nooutline();
+	outline((Rect){ 0, 0, 0, 0 });	/* hide it */
 	ungrab();
 	return type == ButtonRelease && r->w >= MINSIZE && r->h >= MINSIZE;
 }
@@ -337,12 +346,8 @@ pick(void)
 	XEvent ev;
 	Client *c;
 
-	if (!grab(CurTarget))
+	if (!waitpress(CurTarget, &ev))
 		return NULL;
-	if (!waitpress(&ev)) {
-		ungrab();
-		return NULL;
-	}
 	ptrx = ev.xbutton.x_root;
 	ptry = ev.xbutton.y_root;
 	if ((c = wintoclient(ev.xbutton.subwindow)))
@@ -367,19 +372,22 @@ drag(Client *c, int dir, int warp)
 		{ 0, 0, 0, 0 },	/* move: no edge, the whole box */
 	};
 	const int *e;
+	Window dw;
 	Rect o, r;
-	int px = ptrx, py = ptry, x, y, dx, dy, type;
+	unsigned int du;
+	int px = ptrx, py = ptry, x, y, dx, dy, di, type;
 
-	if (!c || c->fullscreen || dir < 0 || dir > 8 ||
+	if (!c || c->fullscreen || !visible(c) || dir < 0 || dir > 8 ||
 	    !grab(dir == 8 ? CurMove : CurResize))
 		return;
 	e = edges[dir];
 	geom(c, &o);
 	r = o;
 	if (warp) {
-		px = o.x + o.w - 1;
-		py = o.y + o.h - 1;
-		XWarpPointer(dpy, None, root, 0, 0, 0, 0, px, py);
+		XWarpPointer(dpy, None, root, 0, 0, 0, 0, o.x + o.w - 1,
+		             o.y + o.h - 1);
+		/* the edge of the screen can stop it before the corner */
+		XQueryPointer(dpy, root, &dw, &dw, &px, &py, &di, &di, &du);
 	}
 	for (;;) {
 		outline(r);
@@ -407,13 +415,13 @@ drag(Client *c, int dir, int warp)
 		if (type != MotionNotify)
 			break;
 	}
-	nooutline();
+	outline((Rect){ 0, 0, 0, 0 });	/* hide it */
 	ungrab();
 	if (type == KeyPress)
 		return;	/* esc: the window stays as it was */
-	moveto(c, r);
-	focus(c);
-	raiseclient(c);
+	if (memcmp(&r, &o, sizeof(r)))	/* a click that does not move */
+		moveto(c, r);		/* keeps it maximized */
+	activate(c);
 }
 
 /* the rio menu: New Resize Move Delete Hide, then hidden windows */
@@ -421,7 +429,7 @@ void
 riomenu(void)
 {
 	static const char *cmds[] = { "New", "Resize", "Move", "Delete", "Hide" };
-	char names[MAXITEMS][NAMELEN];
+	char titles[MAXITEMS][NAMELEN];
 	const char *items[MAXITEMS];
 	Client *c, *hid[MAXITEMS];
 	Rect r;
@@ -432,48 +440,33 @@ riomenu(void)
 	for (c = clients; c && n < MAXITEMS; c = c->next) {
 		if (!c->hidden)
 			continue;
-		getname(c->win, names[n], NAMELEN);
-		items[n] = names[n];
+		getname(c->win, titles[n], NAMELEN);
+		items[n] = titles[n];
 		hid[n++] = c;
 	}
 	if ((i = menu(items, n)) < 0)
 		return;
-
-	switch (i) {
-	case 0:	/* New */
+	if (i >= 5) {
+		activate(hid[i]);
+	} else if (i == 0) {	/* New */
 		if (sweep(&pending)) {
 			haspending = 1;
 			spawn(conf.terminal);
 		}
-		break;
-	case 1:	/* Resize */
-		if (!(c = pick()))
-			break;
-		ungrab();
-		if (sweep(&r)) {
-			moveto(c, r);
-			focus(c);
-			raiseclient(c);
-		}
-		break;
-	case 2:	/* Move */
-		if ((c = pick()))
+	} else if ((c = pick())) {	/* the rest start with a click */
+		if (i == 2 && !c->fullscreen) {	/* Move */
 			drag(c, 8, 0);
-		break;
-	case 3:	/* Delete */
-		if ((c = pick())) {
-			ungrab();
-			closeclient(c);
+			return;
 		}
-		break;
-	case 4:	/* Hide */
-		if ((c = pick())) {
-			ungrab();
+		ungrab();	/* drag() does not move a fullscreen one */
+		if (i == 1 && sweep(&r)) {	/* Resize */
+			moveto(c, r);
+			activate(c);
+		} else if (i == 3) {	/* Delete */
+			closeclient(c);
+		} else if (i == 4) {	/* Hide */
 			hide(c);
 		}
-		break;
-	default:
-		unhide(hid[i]);
 	}
 }
 
@@ -481,7 +474,7 @@ riomenu(void)
 void
 winmenu(void)
 {
-	char names[MAXITEMS][NAMELEN];
+	char titles[MAXITEMS][NAMELEN];
 	const char *items[MAXITEMS], *desk;
 	Client *c, *list[MAXITEMS];
 	char name[NAMELEN];
@@ -490,22 +483,14 @@ winmenu(void)
 	for (c = clients; c && n < MAXITEMS; c = c->next) {
 		getname(c->win, name, sizeof(name));
 		desk = c->desk == STICKY ? "*" : deskname(c->desk);
-		snprintf(names[n], NAMELEN, c->hidden ? "%s (%s)" : "%s  %s",
+		snprintf(titles[n], NAMELEN, c->hidden ? "%s (%s)" : "%s  %s",
 		         desk, name);
-		items[n] = names[n];
+		items[n] = titles[n];
 		list[n++] = c;
 	}
 	if ((i = menu(items, n)) < 0)
 		return;
-	c = list[i];
-	if (c->hidden) {
-		unhide(c);
-		return;
-	}
-	if (!visible(c))
-		showdesk(c->desk);
-	focus(c);
-	raiseclient(c);
+	activate(list[i]);
 }
 
 /* the commands from the config */
