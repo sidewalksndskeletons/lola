@@ -34,7 +34,7 @@ setcards(Window w, Atom prop, long *v, int n)
 	                (unsigned char *)v, n);
 }
 
-static void
+void
 setcard(Window w, Atom prop, long v)
 {
 	setcards(w, prop, &v, 1);
@@ -58,7 +58,6 @@ ewmhinit(void)
 	                PropModeReplace, (unsigned char *)&atom[NetSupported],
 	                NATOMS - NetSupported);
 	ewmhclientlist();
-	ewmhactive();
 }
 
 /* our windows, from bottom to top */
@@ -93,7 +92,6 @@ ewmhclientlist(void)
 		w[n++] = c->win;
 	XChangeProperty(dpy, root, atom[NetClientList], XA_WINDOW, 32,
 	                PropModeReplace, (unsigned char *)w, n);
-	ewmhstacking();
 }
 
 void
@@ -121,7 +119,7 @@ void
 ewmhdesks(void)
 {
 	char names[MAXDESKS * NAMELEN];
-	long area[MAXDESKS * 4], view[MAXDESKS * 2], size[2];
+	long area[MAXDESKS * 4], view[MAXDESKS * 2] = { 0 }, size[2];
 	Rect r;
 	const char *s;
 	int i, len = 0;
@@ -140,10 +138,8 @@ ewmhdesks(void)
 		area[4 * i + 1] = r.y;
 		area[4 * i + 2] = r.w;
 		area[4 * i + 3] = r.h;
-		view[2 * i] = view[2 * i + 1] = 0;
 	}
 	setcard(root, atom[NetNumDesks], conf.desktops);
-	setcard(root, atom[NetCurDesk], curdesk);
 	setcards(root, atom[NetDeskGeometry], size, 2);
 	setcards(root, atom[NetDeskViewport], view, 2 * conf.desktops);
 	setcards(root, atom[NetWorkarea], area, 4 * conf.desktops);
@@ -154,7 +150,7 @@ ewmhdesks(void)
 void
 ewmhdesk(Client *c)
 {
-	setcard(c->win, atom[NetWMDesk], c->desk == STICKY ? 0xffffffff : c->desk);
+	setcard(c->win, atom[NetWMDesk], c->desk);	/* STICKY: 0xffffffff */
 }
 
 /* the states lola keeps track of */
@@ -193,6 +189,9 @@ ewmhstate(Client *c)
 		a[k++] = atom[NetSticky];
 	if (c->above)
 		a[k++] = atom[NetAbove];
+	/* nothing changed: do not wake the program up for nothing */
+	if (k == n && !memcmp(a, old, n * sizeof(*a)))
+		return;
 	XChangeProperty(dpy, c->win, atom[NetWMState], XA_ATOM, 32,
 	                PropModeReplace, (unsigned char *)a, k);
 }
@@ -262,31 +261,45 @@ getcard(Window w, Atom prop, long *v)
 	return getcards(w, prop, v, 1) == 1;
 }
 
+/* a title property. An empty one counts as none */
+static int
+gettitle(Window w, Atom a, XTextProperty *tp)
+{
+	if (!XGetTextProperty(dpy, w, tp, a))
+		return 0;
+	if (tp->nitems)
+		return 1;
+	XFree(tp->value);
+	return 0;
+}
+
 void
 getname(Window w, char *buf, size_t size)
 {
 	XTextProperty tp;
 	char **list = NULL;
 	size_t n;
-	int count;
+	int count, len;
 
-	if (!(XGetTextProperty(dpy, w, &tp, atom[NetWMName]) && tp.nitems) &&
-	    !(XGetTextProperty(dpy, w, &tp, XA_WM_NAME) && tp.nitems)) {
+	if (!gettitle(w, atom[NetWMName], &tp) &&
+	    !gettitle(w, XA_WM_NAME, &tp)) {
 		snprintf(buf, size, "?");
 		return;
 	}
-	/* titles in an old encoding are turned into UTF-8 */
+	/* titles in an old encoding are turned into UTF-8. Not STRING:
+	 * it should be Latin-1, but most programs put UTF-8 in it */
 	if (tp.encoding != XA_STRING && tp.encoding != atom[Utf8] &&
 	    Xutf8TextPropertyToTextList(dpy, &tp, &list, &count) >= Success &&
 	    count > 0 && list) {
-		snprintf(buf, size, "%s", list[0]);
+		len = snprintf(buf, size, "%s", list[0]);
 		XFreeStringList(list);
 	} else {
-		snprintf(buf, size, "%s", (char *)tp.value);
+		len = snprintf(buf, size, "%s", (char *)tp.value);
 	}
 	XFree(tp.value);
 	/* if it was cut, do not leave half a letter at the end */
-	if ((n = strlen(buf)) == size - 1) {
+	if (len >= (int)size) {
+		n = strlen(buf);
 		while (n > 0 && ((unsigned char)buf[n - 1] & 0xc0) == 0x80)
 			n--;
 		if (n > 0 && ((unsigned char)buf[n - 1] & 0x80))
@@ -300,12 +313,10 @@ sendprotocol(Client *c, Atom proto)
 {
 	XEvent ev;
 	Atom *p;
-	int i, n, found = 0;
+	int n, found = 0;
 
 	if (XGetWMProtocols(dpy, c->win, &p, &n)) {
-		for (i = 0; i < n; i++)
-			if (p[i] == proto)
-				found = 1;
+		found = inlist((long *)p, n, proto);
 		XFree(p);
 	}
 	if (!found)
@@ -383,7 +394,6 @@ clientmessage(XEvent *e)
 	Atom t = ev->message_type;
 	long *l = ev->data.l;
 	Rect r;
-	int b;
 
 	if (t == atom[NetCurDesk]) {
 		showdesk(l[0]);
@@ -397,12 +407,7 @@ clientmessage(XEvent *e)
 			seturgent(c, 1);
 			return;
 		}
-		if (c->hidden)
-			unhide(c);
-		else if (!visible(c))
-			showdesk(c->desk);
-		focus(c);
-		raiseclient(c);
+		activate(c);
 	} else if (t == atom[NetClose]) {
 		closeclient(c);
 	} else if (t == atom[NetMoveResize]) {
@@ -410,22 +415,20 @@ clientmessage(XEvent *e)
 	} else if (t == atom[NetMoveResizeWindow]) {
 		/* like wmctrl -e: bits 8 to 11 say which of x y w h are set */
 		geom(c, &r);
-		b = c->fullscreen ? 0 : conf.borderwidth;
 		if (l[0] & 1 << 8)
 			r.x = l[1];
 		if (l[0] & 1 << 9)
 			r.y = l[2];
 		if (l[0] & 1 << 10)
-			r.w = l[3] + 2 * b;
+			r.w = l[3] + 2 * conf.borderwidth;
 		if (l[0] & 1 << 11)
-			r.h = l[4] + 2 * b;
+			r.h = l[4] + 2 * conf.borderwidth;
 		moveto(c, r);
 	} else if (t == atom[NetWMDesk]) {
-		todesk(c, (l[0] & 0xffffffff) == 0xffffffff ? STICKY : l[0]);
+		todesk(c, l[0]);	/* 0xffffffff comes as -1, STICKY */
 	} else if (t == atom[NetWMState]) {
-		setstate(c, l[1], l[0]);
-		if (l[2])
-			setstate(c, l[2], l[0]);
+		setstate(c, l[1], l[0]);	/* no atom is 0 */
+		setstate(c, l[2], l[0]);
 	} else if (t == atom[WMChangeState] && l[0] == IconicState) {
 		hide(c);
 	}
