@@ -31,9 +31,9 @@ tools like `wmctrl` work.
 - **Window states:** fullscreen, maximize, "always on top" and
   "sticky" (on every desktop).
 - **More than one monitor**, through Xrandr.
-- **Games and Steam:** fullscreen games cover the bar, new windows do
-  not steal the keyboard from a game, and Steam's own title bar can
-  move and resize its window.
+- **Games and Steam:** fullscreen games cover the bar, other windows
+  do not steal the keyboard from a game that holds the mouse or cover
+  it, and Steam's own title bar can move and resize its window.
 - **Bars** (like polybar or lemonbar) stay in front of windows, but
   behind fullscreen ones.
 
@@ -58,7 +58,8 @@ sudo make install
 ```
 
 This puts `lola` in `/usr/local/bin`. Change that with `PREFIX`, and
-use `DESTDIR` for packages. `make uninstall` takes it out again.
+use `DESTDIR` for packages. You can set `CFLAGS` and `LDFLAGS` too:
+lola keeps the flags it needs. `make uninstall` takes it out again.
 
 If `make` can not find freetype, tell it where it is:
 
@@ -115,7 +116,8 @@ Right-click on the desktop for the rio menu, then click an item:
 | Hide   | Click a window to hide it.                 |
 
 Hidden windows show up at the bottom of the menu. Pick one to bring it
-back. Esc, or a click outside, closes a menu.
+back. A window that asks to start hidden (like `xterm -iconic`) starts
+there. Esc, or a click outside, closes a menu.
 
 | Mouse                    | What it does                       |
 |--------------------------|------------------------------------|
@@ -125,6 +127,8 @@ back. Esc, or a click outside, closes a menu.
 | Super + left drag        | move a window                      |
 | Super + right drag       | resize a window                    |
 | Super + middle click     | the rio menu, over a window too    |
+
+Other clicks on a window, like Ctrl-click, go to the window.
 
 ### The keyboard
 
@@ -225,8 +229,19 @@ desktop-last reload restart quit
 
 - A window that asks for fullscreen gets the whole monitor, with no
   border. So does a window that opens at the size of a monitor.
-- New windows do not take the keyboard from a fullscreen game. They
-  open behind it, and their border turns the "urgent" color.
+- New windows do not take the keyboard from a fullscreen game that
+  holds the mouse (most games lock it while you play). They open
+  behind the game, and their border turns the "urgent" color until
+  you go to them. Press Super+Tab to do that. Other fullscreen
+  windows, like a terminal or a video, are no game: a new window opens
+  in front of them.
+- The game's own dialogs still show in front of it. Other programs
+  can not pull you out of the game, and no window gets in front of
+  it: not one that puts itself on top, and not a hidden one that comes
+  back. You can still leave the game, with Super+Tab or tools like
+  `wmctrl -a` and `xdotool windowactivate`.
+- Notifications still show over a game. While one shows, the game can
+  be a little slower (it is no longer the only thing on the screen).
 - When a game changes the screen resolution, lola notices.
 - With more than one monitor, fullscreen and maximize use the monitor
   the window is on.
@@ -245,6 +260,9 @@ gap 28 0 0 0
 
 Maximized and new windows stay out of the gap. Fullscreen windows
 cover it. Bars get no border and no focus.
+
+polybar works as it is. Leave its `override-redirect` off (that is
+the default): lola does not see such a bar, so windows can go over it.
 
 
 ## Scripting
