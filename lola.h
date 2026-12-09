@@ -78,8 +78,9 @@ enum {
 	NetClientListStacking, NetActive, NetClose, NetMoveResize,
 	NetMoveResizeWindow, NetWMState, NetFullscreen, NetMaxV, NetMaxH,
 	NetHidden, NetAttention, NetSticky, NetAbove, NetWMType, NetTypeDock,
-	NetTypeDesktop, NetTypeNotification, NetWorkarea, NetNumDesks, NetCurDesk, NetDeskNames, NetDeskViewport,
-	NetDeskGeometry, NetWMDesk, NetFrameExtents, NetReqFrameExtents,
+	NetTypeDesktop, NetTypeNotification, NetWorkarea, NetNumDesks,
+	NetCurDesk, NetDeskNames, NetDeskViewport, NetDeskGeometry, NetWMDesk,
+	NetFrameExtents, NetReqFrameExtents,
 	NATOMS
 };
 
@@ -113,16 +114,14 @@ void refocus(void);
 void setborder(Client *c);
 void grabbuttons(Client *c, int focused);
 void geom(Client *c, Rect *r);
-void place(Client *c, Rect r);
 void moveto(Client *c, Rect r);
-Rect clientmon(Client *c);
 Rect workarea(Rect m);
 void refit(void);
 void deldock(Window w);
 void sendconfig(Client *c);
 void closeclient(Client *c);
 void hide(Client *c);
-void unhide(Client *c);
+void activate(Client *c);
 void restack(void);
 void raiseclient(Client *c);
 void lowerclient(Client *c);
@@ -154,7 +153,7 @@ void loadconf(const char *path);
 void grabkeys(void);
 void updatenumlock(void);
 unsigned int cleanmask(unsigned int state);
-int runbinding(int mouse, unsigned int state, unsigned int code, Client *c);
+Binding *findbinding(int mouse, unsigned int state, unsigned int code);
 
 /* ewmh.c */
 extern Atom atom[NATOMS];
@@ -163,6 +162,7 @@ void ewmhclientlist(void);
 void ewmhstacking(void);
 void ewmhactive(void);
 void ewmhdesks(void);
+void setcard(Window w, Atom prop, long v);
 void ewmhdesk(Client *c);
 void ewmhstate(Client *c);
 void ewmhinitstate(Client *c);
