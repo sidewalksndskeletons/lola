@@ -182,18 +182,14 @@ setstr(char **p, const char *s)
 static char *
 word(char **s)
 {
-	char *p = *s, *w;
+	char *p = *s + strspn(*s, " \t"), *w;
 
-	while (*p == ' ' || *p == '\t')
-		p++;
 	if (*p == '"') {
 		w = ++p;
-		while (*p && *p != '"')
-			p++;
+		p += strcspn(p, "\"");
 	} else {
 		w = p;
-		while (*p && *p != ' ' && *p != '\t')
-			p++;
+		p += strcspn(p, " \t");
 	}
 	if (*p)
 		*p++ = '\0';
@@ -201,15 +197,14 @@ word(char **s)
 	return w;
 }
 
-/* the rest of the line, without quotes around it */
+/* the rest of the line, without spaces at the end or quotes around it */
 static char *
 rest(char **s)
 {
-	char *p = *s, *e;
+	char *p = *s + strspn(*s, " \t"), *e = p + strlen(p);
 
-	while (*p == ' ' || *p == '\t')
-		p++;
-	e = p + strlen(p);
+	while (e > p && (e[-1] == ' ' || e[-1] == '\t'))
+		*--e = '\0';
 	if (e - p >= 2 && *p == '"' && e[-1] == '"') {
 		*--e = '\0';
 		p++;
@@ -222,7 +217,7 @@ rest(char **s)
 static int
 num(char **s, int lo, int hi)
 {
-	int n = atoi(word(s));
+	long n = strtol(word(s), NULL, 10);
 
 	return n < lo ? lo : n > hi ? hi : n;
 }
@@ -275,52 +270,62 @@ unbind(int mouse, const char *combo)
 	}
 }
 
+/* "desktop-3" with name "desktop-" gives 2. Anything else -1:
+ * "desktop-1-script" is a command, and there is no desktop 0 */
+static int
+desknum(const char *s, const char *name)
+{
+	size_t len = strlen(name);
+	char *end;
+	long n;
+
+	if (strncmp(s, name, len))
+		return -1;
+	n = strtol(s + len, &end, 10);
+	return end == s + len || *end || n < 1 || n > MAXDESKS ? -1 : n - 1;
+}
+
 static void
 bind(int mouse, const char *combo, const char *fn)
 {
-	Binding *b;
+	Binding b;
 	unsigned int i;
 	int n;
 
+	memset(&b, 0, sizeof(b));
+	b.mouse = mouse;
+	/* check it first: a typo should not delete the old binding */
+	if (!parsecombo(combo, mouse, &b.mods, &b.code)) {
+		warn("bad key or button", combo);
+		return;
+	}
+	if (!*fn) {
+		warn("nothing to do for", combo);
+		return;
+	}
 	unbind(mouse, combo);
 	if (conf.nbinds >= MAXBINDS) {
 		warn("too many bindings at", combo);
 		return;
 	}
-	b = &conf.binds[conf.nbinds];
-	memset(b, 0, sizeof(*b));
-	b->mouse = mouse;
-	if (!parsecombo(combo, mouse, &b->mods, &b->code))
-		return;
 	for (i = 0; i < sizeof(funcs) / sizeof(funcs[0]); i++)
 		if (!strcmp(fn, funcs[i].name))
 			break;
 	if (i < sizeof(funcs) / sizeof(funcs[0])) {
-		b->fn = funcs[i].fn;
-		b->arg.i = funcs[i].arg;
-	} else if (sscanf(fn, "desktop-%d", &n) == 1) {
-		b->fn = f_desk;
-		b->arg.i = n - 1;
-	} else if (sscanf(fn, "window-to-desktop-%d", &n) == 1) {
-		b->fn = f_todesk;
-		b->arg.i = n - 1;
+		b.fn = funcs[i].fn;
+		b.arg.i = funcs[i].arg;
+	} else if ((n = desknum(fn, "desktop-")) >= 0) {
+		b.fn = f_desk;
+		b.arg.i = n;
+	} else if ((n = desknum(fn, "window-to-desktop-")) >= 0) {
+		b.fn = f_todesk;
+		b.arg.i = n;
 	} else {
 		/* not a function, so it is a command to run */
-		b->fn = f_exec;
-		b->arg.s = strdup(fn);
+		b.fn = f_exec;
+		b.arg.s = strdup(fn);
 	}
-	conf.nbinds++;
-}
-
-static int
-color(const char *name)
-{
-	int i;
-
-	for (i = 0; i < NCOLORS; i++)
-		if (!strcmp(name, colornames[i]))
-			return i;
-	return -1;
+	conf.binds[conf.nbinds++] = b;
 }
 
 static void
@@ -366,7 +371,9 @@ parseline(char *s)
 			conf.gap[i] = num(&s, 0, 10000);
 	} else if (!strcmp(k, "color")) {
 		a = word(&s);
-		if ((i = color(a)) < 0)
+		for (i = 0; i < NCOLORS && strcmp(a, colornames[i]); i++)
+			;
+		if (i == NCOLORS)
 			warn("unknown color", a);
 		else
 			setstr(&conf.colors[i], word(&s));
@@ -411,7 +418,7 @@ loadconf(const char *path)
 {
 	char buf[1024];
 	FILE *f;
-	int i;
+	int i, ch;
 
 	freeconf();
 	file = "defaults";
@@ -423,8 +430,16 @@ loadconf(const char *path)
 	if (!path || !(f = fopen(path, "r")))
 		return;
 	file = path;
-	for (line = 1; fgets(buf, sizeof(buf), f); line++)
+	for (line = 1; fgets(buf, sizeof(buf), f); line++) {
+		/* too long: skip the rest, it is not a line of its own */
+		if (!strchr(buf, '\n') && !feof(f)) {
+			warn("line too long", "");
+			while ((ch = fgetc(f)) != EOF && ch != '\n')
+				;
+			continue;
+		}
 		parseline(buf);
+	}
 	fclose(f);
 }
 
@@ -470,18 +485,15 @@ grabkeys(void)
 	}
 }
 
-int
-runbinding(int mouse, unsigned int state, unsigned int code, Client *c)
+/* the binding for this key or button, or NULL */
+Binding *
+findbinding(int mouse, unsigned int state, unsigned int code)
 {
 	int i;
 
-	for (i = 0; i < conf.nbinds; i++) {
-		Binding *b = &conf.binds[i];
-		if (b->mouse == mouse && b->code == code &&
-		    b->mods == cleanmask(state)) {
-			b->fn(c, &b->arg);
-			return 1;
-		}
-	}
-	return 0;
+	for (i = 0; i < conf.nbinds; i++)
+		if (conf.binds[i].mouse == mouse && conf.binds[i].code == code &&
+		    conf.binds[i].mods == cleanmask(state))
+			return &conf.binds[i];
+	return NULL;
 }
