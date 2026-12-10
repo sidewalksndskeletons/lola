@@ -34,6 +34,7 @@ visible(Client *c)
 	return shownon(c, curdesk);
 }
 
+/* the ICCCM WM_STATE: shown, hidden or gone */
 static void
 setstate(Client *c, long state)
 {
@@ -198,10 +199,7 @@ focus(Client *c)
 		if (h)
 			XFree(h);
 		sendprotocol(c, atom[WMTakeFocus]);
-		if (c->urgent) {	/* it got what it wanted */
-			c->urgent = 0;
-			ewmhstate(c);
-		}
+		seturgent(c, 0);	/* it got what it wanted */
 	} else {
 		XSetInputFocus(dpy, root, RevertToPointerRoot, CurrentTime);
 	}
@@ -422,9 +420,13 @@ manage(Window w, int adopt)
 	r.y = wa.y;
 	r.w = wa.width + 2 * b;
 	r.h = wa.height + 2 * b;
-	if (haspending) {
+	/* the box from New is for the terminal it started. Not for a
+	 * dialog, and not for a window much later: maybe it did not start */
+	if (pendingtime && time(NULL) - pendingtime > 30)
+		pendingtime = 0;
+	if (pendingtime && !c->trans) {
 		r = pending;
-		haspending = 0;
+		pendingtime = 0;
 	} else if (!adopt && !hasposition(w, &wa)) {
 		if (t) {
 			geom(t, &m);
