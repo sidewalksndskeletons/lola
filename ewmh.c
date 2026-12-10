@@ -64,6 +64,8 @@ ewmhinit(void)
 void
 ewmhstacking(void)
 {
+	static Window last[1024];
+	static int nlast = -1;
 	Window w[1024], dw, *kids;
 	unsigned int i, nk;
 	int n = 0;
@@ -75,6 +77,11 @@ ewmhstacking(void)
 		if (kids)
 			XFree(kids);
 	}
+	/* most raises change nothing: do not wake up bars for nothing */
+	if (n == nlast && !memcmp(w, last, n * sizeof(*w)))
+		return;
+	memcpy(last, w, n * sizeof(*w));
+	nlast = n;
 	XChangeProperty(dpy, root, atom[NetClientListStacking], XA_WINDOW, 32,
 	                PropModeReplace, (unsigned char *)w, n);
 }
@@ -97,8 +104,12 @@ ewmhclientlist(void)
 void
 ewmhactive(void)
 {
+	static Window last = ~0UL;	/* no window has this number */
 	Window w = sel ? sel->win : None;
 
+	if (w == last)
+		return;
+	last = w;
 	XChangeProperty(dpy, root, atom[NetActive], XA_WINDOW, 32,
 	                PropModeReplace, (unsigned char *)&w, 1);
 }
@@ -339,8 +350,9 @@ want(int now, long action)
 	return action == 2 ? !now : action == 1;
 }
 
+/* a program asks to turn one of its _NET_WM_STATEs on or off */
 static void
-setstate(Client *c, Atom a, long action)
+netstate(Client *c, Atom a, long action)
 {
 	int sticky = c->desk == STICKY;
 
@@ -427,8 +439,8 @@ clientmessage(XEvent *e)
 	} else if (t == atom[NetWMDesk]) {
 		todesk(c, l[0]);	/* 0xffffffff comes as -1, STICKY */
 	} else if (t == atom[NetWMState]) {
-		setstate(c, l[1], l[0]);	/* no atom is 0 */
-		setstate(c, l[2], l[0]);
+		netstate(c, l[1], l[0]);	/* no atom is 0 */
+		netstate(c, l[2], l[0]);
 	} else if (t == atom[WMChangeState] && l[0] == IconicState) {
 		hide(c);
 	}
