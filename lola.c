@@ -20,8 +20,8 @@ unsigned long colors[NCOLORS];
 Cursor cursors[NCURSORS];
 Rect mons[MAXMONS];
 int nmons;
-Rect pending;		/* where the next new window goes */
-int haspending;
+Rect pending;		/* the box from New in the rio menu */
+time_t pendingtime;	/* when New was picked. 0: no box */
 int ptrx, ptry;		/* where the pointer was when a binding ran */
 int restarting;
 volatile sig_atomic_t running = 1, reloading;
