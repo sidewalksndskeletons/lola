@@ -1,5 +1,6 @@
 /* lola - a rio-like window manager for X11. see LICENSE. */
 #include <signal.h>
+#include <time.h>
 #include <X11/Xlib.h>
 
 #define MIN(a, b)  ((a) < (b) ? (a) : (b))
@@ -94,7 +95,7 @@ extern Cursor cursors[NCURSORS];
 extern Rect mons[MAXMONS];
 extern int nmons;
 extern Rect pending;
-extern int haspending;
+extern time_t pendingtime;
 extern int ptrx, ptry;
 extern int restarting;
 extern volatile sig_atomic_t running, reloading;
