@@ -1,6 +1,6 @@
 .POSIX:
 
-VERSION = 0.8
+VERSION = 0.9
 PREFIX = /usr/local
 
 X11INC = /usr/X11R6/include
