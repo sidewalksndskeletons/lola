@@ -450,7 +450,7 @@ riomenu(void)
 		activate(hid[i]);
 	} else if (i == 0) {	/* New */
 		if (sweep(&pending)) {
-			haspending = 1;
+			pendingtime = time(NULL);
 			spawn(conf.terminal);
 		}
 	} else if ((c = pick())) {	/* the rest start with a click */
@@ -470,21 +470,22 @@ riomenu(void)
 	}
 }
 
-/* every window, on every desktop */
+/* every window that is not hidden, on every desktop */
 void
 winmenu(void)
 {
 	char titles[MAXITEMS][NAMELEN];
 	const char *items[MAXITEMS], *desk;
 	Client *c, *list[MAXITEMS];
-	char name[NAMELEN];
+	char name[NAMELEN - 16];	/* room for the desktop in front */
 	int i, n = 0;
 
 	for (c = clients; c && n < MAXITEMS; c = c->next) {
+		if (c->hidden)	/* those are in the rio menu */
+			continue;
 		getname(c->win, name, sizeof(name));
 		desk = c->desk == STICKY ? "*" : deskname(c->desk);
-		snprintf(titles[n], NAMELEN, c->hidden ? "%s (%s)" : "%s  %s",
-		         desk, name);
+		snprintf(titles[n], NAMELEN, "%s  %s", desk, name);
 		items[n] = titles[n];
 		list[n++] = c;
 	}
