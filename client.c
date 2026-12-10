@@ -208,9 +208,21 @@ focus(Client *c)
 	ewmhactive();
 }
 
+/* the shown window that had the keyboard last. If none did yet, the newest */
+static Client *
+lastused(void)
+{
+	Client *c, *best = NULL;
+
+	for (c = clients; c; c = c->next)
+		if (visible(c) && (!best || c->lastfocus >= best->lastfocus))
+			best = c;
+	return best;
+}
+
 /*
  * give the keyboard to a window on this desktop, so it is not left
- * with no one: when you change desktops, or close or hide a window
+ * with no one when you close or hide a window
  */
 void
 refocus(void)
@@ -218,7 +230,7 @@ refocus(void)
 	Window dw, under;
 	unsigned int du;
 	int di;
-	Client *c, *best = NULL;
+	Client *c;
 
 	/* with "focus mouse", the window under the mouse */
 	if (conf.sloppy && XQueryPointer(dpy, root, &dw, &under, &di, &di,
@@ -227,11 +239,7 @@ refocus(void)
 		focus(c);
 		return;
 	}
-	/* else the one that had it last. If none did yet, the newest */
-	for (c = clients; c; c = c->next)
-		if (visible(c) && (!best || c->lastfocus >= best->lastfocus))
-			best = c;
-	focus(best);
+	focus(lastused());
 }
 
 /* is a shown window in front of fullscreen window w[i] on its monitor? */
@@ -705,6 +713,7 @@ cycle(int dir)
 void
 showdesk(int n)
 {
+	XEvent ev;
 	Client *c;
 	int old = curdesk;
 
@@ -723,8 +732,14 @@ showdesk(int n)
 		}
 	}
 	setcard(root, atom[NetCurDesk], curdesk);
-	if (old != n || !sel)
-		refocus();
+	if (old == n && sel)
+		return;
+	/* the window you used last on this desktop, with "focus mouse" too.
+	 * Not the one that just showed up under the mouse */
+	focus(lastused());
+	XSync(dpy, False);
+	while (XCheckMaskEvent(dpy, EnterWindowMask, &ev))
+		;
 }
 
 void
