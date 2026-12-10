@@ -20,14 +20,15 @@ tools like `wmctrl` work.
 
 - **The rio menu:** New, Resize, Move, Delete and Hide. Esc stops any
   of them.
-- **More menus:** all windows, your own apps, and a run menu that knows
-  every program in your `$PATH` (like `menu-exec` in cwm).
+- **More menus:** all windows that are not hidden, your own apps,
+  and a run menu that knows every program in your `$PATH` (like
+  `menu-exec` in cwm).
 - **Desktops:** up to 32, with names, and a key to jump back to the
   last one.
-- **Focus by click** (like rio) **or by mouse.** When you change
-  desktops or close a window, the keyboard never gets lost: it goes
-  to the window under the mouse (with focus by mouse) or to the one
-  you used last.
+- **Focus by click** (like rio) **or by mouse.** When you go back to
+  a desktop, the keyboard goes to the window you used last there.
+  When you close or hide a window, it goes to the window under the
+  mouse (with focus by mouse) or to the one you used last.
 - **Window states:** fullscreen, maximize, "always on top" and
   "sticky" (on every desktop).
 - **More than one monitor**, through Xrandr.
@@ -121,7 +122,7 @@ there. Esc, or a click outside, closes a menu.
 
 | Mouse                    | What it does                       |
 |--------------------------|------------------------------------|
-| Left click on desktop    | menu of all windows                |
+| Left click on desktop    | menu of windows (not hidden ones)  |
 | Middle click on desktop  | menu of your apps                  |
 | Right click on desktop   | the rio menu                       |
 | Super + left drag        | move a window                      |
@@ -319,6 +320,14 @@ calls one small function per event, like `buttonpress()` or
 
 To add a function you can bind, write it in `conf.c` and put its name
 in the `funcs[]` table there.
+
+To try a change without leaving your session, run it in a window with
+Xephyr:
+
+```sh
+Xephyr :1 -screen 1280x800 &
+DISPLAY=:1 ./lola -c example_lolarc
+```
 
 
 ## License
