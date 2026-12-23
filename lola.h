@@ -5,6 +5,7 @@
 
 #define MIN(a, b)  ((a) < (b) ? (a) : (b))
 #define MAX(a, b)  ((a) > (b) ? (a) : (b))
+#define LEN(a)     (sizeof(a) / sizeof((a)[0]))
 #define MOUSEMASK  (ButtonPressMask | ButtonReleaseMask | PointerMotionMask)
 #define STICKY     -1	/* desktop of a window that is on every desktop */
 #define MAXDESKS   32
@@ -14,6 +15,7 @@
 #define MAXCMDS    64
 #define MAXITEMS   64	/* menu entries */
 #define NAMELEN    128
+#define NSTATES    7	/* window states, NetFullscreen to NetAbove */
 #define MINSIZE    30	/* smallest window you can sweep or resize */
 
 typedef struct {
@@ -77,9 +79,12 @@ enum {
 	/* everything from here on goes in _NET_SUPPORTED */
 	NetSupported, NetCheck, NetWMName, NetClientList,
 	NetClientListStacking, NetActive, NetClose, NetMoveResize,
-	NetMoveResizeWindow, NetWMState, NetFullscreen, NetMaxV, NetMaxH,
-	NetHidden, NetAttention, NetSticky, NetAbove, NetWMType, NetTypeDock,
-	NetTypeDesktop, NetTypeNotification, NetWorkarea, NetNumDesks,
+	NetMoveResizeWindow, NetWMState,
+	/* the window states. ewmhstate() needs them in this order */
+	NetFullscreen, NetMaxV, NetMaxH, NetHidden, NetAttention, NetSticky,
+	NetAbove,
+	NetWMType, NetTypeDock, NetTypeDesktop, NetTypeNotification,
+	NetWorkarea, NetNumDesks,
 	NetCurDesk, NetDeskNames, NetDeskViewport, NetDeskGeometry, NetWMDesk,
 	NetFrameExtents, NetReqFrameExtents,
 	NATOMS
@@ -102,6 +107,7 @@ extern volatile sig_atomic_t running, reloading;
 void die(const char *s);
 void spawn(const char *cmd);
 Rect monat(int x, int y);
+unsigned int getptr(int *x, int *y);
 
 /* client.c */
 extern Client *clients, *sel;
@@ -115,6 +121,8 @@ void refocus(void);
 void setborder(Client *c);
 void grabbuttons(Client *c, int focused);
 void geom(Client *c, Rect *r);
+int border(Client *c);
+void fitsize(Client *c, Rect *r);
 void moveto(Client *c, Rect r);
 Rect workarea(Rect m);
 void refit(void);
@@ -163,6 +171,7 @@ void ewmhclientlist(void);
 void ewmhstacking(void);
 void ewmhactive(void);
 void ewmhdesks(void);
+void setprop(Window w, Atom prop, Atom type, void *v, int n);
 void setcard(Window w, Atom prop, long v);
 void ewmhdesk(Client *c);
 void ewmhstate(Client *c);
