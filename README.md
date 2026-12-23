@@ -10,7 +10,8 @@ with one small text file, like cwm, and it reads the file again
 without a restart. It also speaks EWMH, so games, Steam, bars and
 tools like `wmctrl` work.
 
-- About 3000 lines of C, with short comments.
+- About 3000 lines of C, with short comments. The program is about
+  56 kB.
 - Needs only Xlib, Xft and Xrandr.
 - Plain POSIX: builds with `make` or `bmake`, on glibc or musl.
 - 0BSD license.
@@ -61,6 +62,13 @@ sudo make install
 This puts `lola` in `/usr/local/bin`. Change that with `PREFIX`, and
 use `DESTDIR` for packages. You can set `CFLAGS` and `LDFLAGS` too:
 lola keeps the flags it needs. `make uninstall` takes it out again.
+
+The default build is small and has no debug symbols. To debug lola:
+
+```sh
+make clean
+make CFLAGS=-g LDFLAGS=
+```
 
 If `make` can not find freetype, tell it where it is:
 
@@ -159,7 +167,8 @@ The default keys use Super (the Windows key):
 Super+d opens a menu of every program in your `$PATH`. Type the start
 of a name and only the programs that match stay.
 
-- Up and Down, or the mouse, pick one. Return or a click runs it.
+- Up and Down, the mouse or its wheel pick one. Return or a click
+  runs it.
 - Tab fills in what all the matches start with.
 - If nothing matches, Return runs what you typed, so you can add
   arguments: `mlterm -e htop`.
@@ -209,7 +218,9 @@ unbind-key all
 ```
 
 Modifiers come before the dash: `4` is Super, `S` Shift, `C` Control
-and `M` Alt. Keys are X keysyms like `Return`, `Tab`, `a` or `F1`.
+and `M` Alt. Keys are X keysyms like `Return`, `Tab`, `a` or `F1`. Any
+keysym on a key works, like `percent` or `KP_2`, and so do keys from a
+second keyboard layout.
 Buttons are numbers: 1 left, 2 middle, 3 right. Without a modifier, a
 button works on the desktop only.
 
@@ -300,6 +311,16 @@ pkill lola          # quit
   pick. Pick one that has those letters (Japanese, for example).
 - **See-through terminals:** with a compositor like picom, windows with
   a see-through background still get a solid border.
+- **Super + drag and browser tabs stop working, but keys still work?**
+  X thinks a mouse button is still down, often a side button. Press
+  and let go of every button on the mouse once. To see which one it
+  is (this needs `xinput`):
+  ```sh
+  for i in $(xinput list --id-only | tr -dc '0-9\n'); do
+      xinput query-state $i 2>/dev/null | grep -q 'button.*=down' &&
+          xinput list --name-only $i && xinput query-state $i | grep =down
+  done
+  ```
 
 
 ## Hacking
