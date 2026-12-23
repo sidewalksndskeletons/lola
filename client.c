@@ -34,14 +34,20 @@ visible(Client *c)
 	return shownon(c, curdesk);
 }
 
+/* how wide its border is */
+int
+border(Client *c)
+{
+	return c->fullscreen ? 0 : conf.borderwidth;
+}
+
 /* the ICCCM WM_STATE: shown, hidden or gone */
 static void
 setstate(Client *c, long state)
 {
 	long data[] = { state, None };
 
-	XChangeProperty(dpy, c->win, atom[WMState], atom[WMState], 32,
-	                PropModeReplace, (unsigned char *)data, 2);
+	setprop(c->win, atom[WMState], atom[WMState], data, 2);
 }
 
 /* outer size, border included */
@@ -107,26 +113,36 @@ deldock(Window w)
 		}
 }
 
+/* make r (outer size) fit the size hints of a window */
+void
+fitsize(Client *c, Rect *r)
+{
+	XSizeHints h;
+	long supplied;
+	int b = 2 * conf.borderwidth;
+
+	if (!XGetWMNormalHints(dpy, c->win, &h, &supplied))
+		return;
+	if (h.flags & PMinSize) {
+		r->w = MAX(r->w - b, h.min_width) + b;
+		r->h = MAX(r->h - b, h.min_height) + b;
+	}
+	if ((h.flags & PMaxSize) && h.max_width > 0 && h.max_height > 0) {
+		r->w = MIN(r->w - b, h.max_width) + b;
+		r->h = MIN(r->h - b, h.max_height) + b;
+	}
+}
+
 /* put a window at r (outer size), keeping its size hints */
 static void
 place(Client *c, Rect r)
 {
-	XSizeHints h;
-	long supplied;
-	int b = c->fullscreen ? 0 : conf.borderwidth;
-	int w = r.w - 2 * b, ht = r.h - 2 * b;
+	int b = 2 * border(c);
 
-	if (!c->fullscreen && XGetWMNormalHints(dpy, c->win, &h, &supplied)) {
-		if (h.flags & PMinSize) {
-			w = MAX(w, h.min_width);
-			ht = MAX(ht, h.min_height);
-		}
-		if ((h.flags & PMaxSize) && h.max_width > 0 && h.max_height > 0) {
-			w = MIN(w, h.max_width);
-			ht = MIN(ht, h.max_height);
-		}
-	}
-	XMoveResizeWindow(dpy, c->win, r.x, r.y, MAX(1, w), MAX(1, ht));
+	if (!c->fullscreen)
+		fitsize(c, &r);
+	XMoveResizeWindow(dpy, c->win, r.x, r.y, MAX(1, r.w - b),
+	                  MAX(1, r.h - b));
 }
 
 /* a move asked for by the user. it ends maximize */
@@ -149,7 +165,7 @@ setborder(Client *c)
 	/* in a window with alpha, a color with alpha 0 is see-through */
 	if (c->argb)
 		px |= 0xff000000UL;
-	XSetWindowBorderWidth(dpy, c->win, c->fullscreen ? 0 : conf.borderwidth);
+	XSetWindowBorderWidth(dpy, c->win, border(c));
 	XSetWindowBorder(dpy, c->win, px);
 }
 
@@ -228,16 +244,13 @@ refocus(void)
 	Window dw, under;
 	unsigned int du;
 	int di;
-	Client *c;
+	Client *c = NULL;
 
 	/* with "focus mouse", the window under the mouse */
 	if (conf.sloppy && XQueryPointer(dpy, root, &dw, &under, &di, &di,
-	                                 &di, &di, &du) &&
-	    (c = wintoclient(under)) && visible(c)) {
-		focus(c);
-		return;
-	}
-	focus(lastused());
+	                                 &di, &di, &du))
+		c = wintoclient(under);
+	focus(c && visible(c) ? c : lastused());
 }
 
 /* is a shown window in front of fullscreen window w[i] on its monitor? */
@@ -360,12 +373,11 @@ manage(Window w, int adopt)
 {
 	XWindowAttributes wa;
 	XWMHints *h;
-	Window tw = None, dw;
+	Window tw = None;
 	Client *c, *t = NULL, **p;
-	Rect r, m;
+	Rect r, m = { 0 };
 	long v, type[8];
-	unsigned int du;
-	int di, nt, behind, b = conf.borderwidth;
+	int nt, behind, b = conf.borderwidth;
 
 	if (!XGetWindowAttributes(dpy, w, &wa) || wa.override_redirect ||
 	    wintoclient(w))
@@ -428,14 +440,10 @@ manage(Window w, int adopt)
 		r = pending;
 		pendingtime = 0;
 	} else if (!adopt && !hasposition(w, &wa)) {
-		if (t) {
+		if (t)
 			geom(t, &m);
-		} else {
-			/* a box of size 0 under the pointer */
-			XQueryPointer(dpy, root, &dw, &dw, &m.x, &m.y,
-			              &di, &di, &du);
-			m.w = m.h = 0;
-		}
+		else	/* a box of size 0 under the pointer */
+			getptr(&m.x, &m.y);
 		r.x = m.x + m.w / 2 - r.w / 2;
 		r.y = m.y + m.h / 2 - r.h / 2;
 		m = workarea(monat(m.x + m.w / 2, m.y + m.h / 2));
@@ -447,9 +455,11 @@ manage(Window w, int adopt)
 	grabbuttons(c, 0);
 	ewmhframe(w, b);
 	ewmhinitstate(c);
-	/* games often open at monitor size without asking for fullscreen */
+	/* games often open at monitor size without asking for fullscreen.
+	 * Without a border, a maximized window can have that size too */
 	m = clientmon(c);
-	if (!c->fullscreen && wa.width == m.w && wa.height == m.h)
+	if (!c->fullscreen && !c->maxv && !c->maxh &&
+	    wa.width == m.w && wa.height == m.h)
 		setfullscreen(c, 1);
 	ewmhdesk(c);
 	ewmhclientlist();
@@ -505,6 +515,9 @@ unmanage(Client *c)
 		;
 	*p = c->next;
 	setstate(c, WithdrawnState);
+	/* it may come back as a popup or inside another window. A click we
+	 * still grab, but never answer, would freeze the mouse and keyboard */
+	XUngrabButton(dpy, AnyButton, AnyModifier, c->win);
 	if (wassel)
 		sel = NULL;
 	free(c);
@@ -517,22 +530,17 @@ unmanage(Client *c)
 void
 sendconfig(Client *c)
 {
-	XConfigureEvent ce;
-	XWindowAttributes wa;
+	XEvent ev = { 0 };
+	int b = border(c);
+	Rect r;
 
-	if (!XGetWindowAttributes(dpy, c->win, &wa))
-		return;
-	ce.type = ConfigureNotify;
-	ce.display = dpy;
-	ce.event = ce.window = c->win;
-	ce.x = wa.x;
-	ce.y = wa.y;
-	ce.width = wa.width;
-	ce.height = wa.height;
-	ce.border_width = wa.border_width;
-	ce.above = None;
-	ce.override_redirect = False;
-	XSendEvent(dpy, c->win, False, StructureNotifyMask, (XEvent *)&ce);
+	geom(c, &r);
+	ev.xconfigure = (XConfigureEvent){
+		.type = ConfigureNotify, .event = c->win, .window = c->win,
+		.x = r.x, .y = r.y, .width = r.w - 2 * b,
+		.height = r.h - 2 * b, .border_width = b,
+	};
+	XSendEvent(dpy, c->win, False, StructureNotifyMask, &ev);
 }
 
 void
@@ -616,13 +624,15 @@ setfullscreen(Client *c, int on)
 	else
 		place(c, r);
 	raiseclient(c);
-	ewmhframe(c->win, on ? 0 : conf.borderwidth);
+	ewmhframe(c->win, border(c));
 	ewmhstate(c);
 }
 
 void
 setabove(Client *c, int on)
 {
+	if (on == c->above)
+		return;
 	c->above = on;
 	raiseclient(c);
 	ewmhstate(c);
@@ -680,8 +690,9 @@ nudge(Client *c, int dx, int dy, int dw, int dh)
 	geom(c, &r);
 	r.x += dx;
 	r.y += dy;
-	r.w = MAX(MINSIZE, r.w + dw);
-	r.h = MAX(MINSIZE, r.h + dh);
+	/* a window that is smaller than MINSIZE keeps its size */
+	r.w = MAX(MIN(MINSIZE, r.w), r.w + dw);
+	r.h = MAX(MIN(MINSIZE, r.h), r.h + dh);
 	moveto(c, r);
 }
 
