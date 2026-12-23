@@ -25,13 +25,12 @@ static int nprogs;
 void
 menusetup(void)
 {
-	XSetWindowAttributes wa;
+	XSetWindowAttributes wa = {
+		.override_redirect = True, .save_under = True,
+		.event_mask = ExposureMask,	/* to draw it again when covered */
+	};
 	int i;
 
-	memset(&wa, 0, sizeof(wa));
-	wa.override_redirect = True;
-	wa.save_under = True;
-	wa.event_mask = ExposureMask;	/* to draw it again when covered */
 	menuwin = XCreateWindow(dpy, root, 0, 0, 1, 1, 0, CopyFromParent,
 	                        InputOutput, CopyFromParent,
 	                        CWOverrideRedirect | CWSaveUnder | CWEventMask,
@@ -140,12 +139,9 @@ static void
 ungrab(void)
 {
 	XEvent ev;
-	Window dw;
-	unsigned int mask;
-	int di;
+	int x, y;
 
-	XQueryPointer(dpy, root, &dw, &dw, &di, &di, &di, &di, &mask);
-	if (mask & (Button1Mask | Button2Mask | Button3Mask))
+	if (getptr(&x, &y) & (Button1Mask | Button2Mask | Button3Mask))
 		XMaskEvent(dpy, ButtonReleaseMask, &ev);
 	XUngrabKeyboard(dpy, CurrentTime);
 	XUngrabPointer(dpy, CurrentTime);
@@ -157,11 +153,12 @@ isesc(XEvent *ev)
 	return ev->type == KeyPress && XLookupKeysym(&ev->xkey, 0) == XK_Escape;
 }
 
-/* the mouse wheel. it picks nothing and ends nothing */
+/* the mouse wheel. it picks nothing and ends nothing.
+ * 4 and 5 are up and down, 6 and 7 left and right */
 static int
 iswheel(XEvent *ev)
 {
-	return ev->xbutton.button == Button4 || ev->xbutton.button == Button5;
+	return ev->xbutton.button >= Button4 && ev->xbutton.button <= 7;
 }
 
 /* height of one menu line */
@@ -169,6 +166,13 @@ static int
 lineheight(void)
 {
 	return font->height + 2 * conf.menupad[1];
+}
+
+/* the line at x, y in a menu of n lines, or -1 */
+static int
+lineat(int x, int y, int w, int ih, int n)
+{
+	return x >= 0 && x < w && y >= 0 && y < n * ih ? y / ih : -1;
 }
 
 static void
@@ -197,16 +201,14 @@ int
 menu(const char **items, int n)
 {
 	XEvent ev;
-	Window dw;
 	Rect m;
-	unsigned int du;
-	int i, x, y, w = 0, px, py, di, hi, drawn = -2, ready = 0, done = 0;
+	int i, x, y, w = 0, px, py, hi, drawn = -2, ready = 0, done = 0;
 	int ih = lineheight(), b = conf.menuborder;
 
 	if (n <= 0)
 		return -1;
 	/* not under the pointer. no room? then left of it, or above */
-	XQueryPointer(dpy, root, &dw, &dw, &px, &py, &di, &di, &du);
+	getptr(&px, &py);
 	m = monat(px, py);
 	/* only what fits on the screen */
 	n = MIN(n, MAX(1, (m.h - 2 * b) / ih));
@@ -230,9 +232,7 @@ menu(const char **items, int n)
 	x += b;
 	y += b;
 	for (;;) {
-		hi = -1;
-		if (px >= x && px < x + w && py >= y && py < y + n * ih)
-			hi = (py - y) / ih;
+		hi = lineat(px - x, py - y, w, ih, n);
 		if (done)
 			break;
 		/* the mouse moves a lot: draw only when the pick changes */
@@ -327,8 +327,8 @@ sweep(Rect *r)
 	for (;;) {
 		r->x = MIN(x0, x);
 		r->y = MIN(y0, y);
-		r->w = x > x0 ? x - x0 : x0 - x;
-		r->h = y > y0 ? y - y0 : y0 - y;
+		r->w = abs(x - x0);
+		r->h = abs(y - y0);
 		if (type == ButtonRelease || type == KeyPress)
 			break;
 		outline(*r);
@@ -372,10 +372,8 @@ drag(Client *c, int dir, int warp)
 		{ 0, 0, 0, 0 },	/* move: no edge, the whole box */
 	};
 	const int *e;
-	Window dw;
 	Rect o, r;
-	unsigned int du;
-	int px = ptrx, py = ptry, x, y, dx, dy, di, type;
+	int px = ptrx, py = ptry, x, y, dx, dy, type;
 
 	if (!c || c->fullscreen || !visible(c) || dir < 0 || dir > 8 ||
 	    !grab(dir == 8 ? CurMove : CurResize))
@@ -387,7 +385,7 @@ drag(Client *c, int dir, int warp)
 		XWarpPointer(dpy, None, root, 0, 0, 0, 0, o.x + o.w - 1,
 		             o.y + o.h - 1);
 		/* the edge of the screen can stop it before the corner */
-		XQueryPointer(dpy, root, &dw, &dw, &px, &py, &di, &di, &du);
+		getptr(&px, &py);
 	}
 	for (;;) {
 		outline(r);
@@ -419,8 +417,15 @@ drag(Client *c, int dir, int warp)
 	ungrab();
 	if (type == KeyPress)
 		return;	/* esc: the window stays as it was */
-	if (memcmp(&r, &o, sizeof(r)))	/* a click that does not move */
-		moveto(c, r);		/* keeps it maximized */
+	/* a click that does not move keeps it maximized */
+	if (memcmp(&r, &o, sizeof(r))) {
+		fitsize(c, &r);
+		if (e[0])	/* the other edge stays where it is */
+			r.x = o.x + o.w - r.w;
+		if (e[1])
+			r.y = o.y + o.h - r.h;
+		moveto(c, r);
+	}
 	activate(c);
 }
 
@@ -428,15 +433,14 @@ drag(Client *c, int dir, int warp)
 void
 riomenu(void)
 {
-	static const char *cmds[] = { "New", "Resize", "Move", "Delete", "Hide" };
+	const char *items[MAXITEMS] = {
+		"New", "Resize", "Move", "Delete", "Hide"
+	};
 	char titles[MAXITEMS][NAMELEN];
-	const char *items[MAXITEMS];
 	Client *c, *hid[MAXITEMS];
 	Rect r;
-	int i, n;
+	int i, n = 5;
 
-	for (n = 0; n < 5; n++)
-		items[n] = cmds[n];
 	for (c = clients; c && n < MAXITEMS; c = c->next) {
 		if (!c->hidden)
 			continue;
@@ -449,7 +453,8 @@ riomenu(void)
 	if (i >= 5) {
 		activate(hid[i]);
 	} else if (i == 0) {	/* New */
-		if (sweep(&pending)) {
+		if (sweep(&r)) {
+			pending = r;
 			pendingtime = time(NULL);
 			spawn(conf.terminal);
 		}
@@ -514,15 +519,14 @@ cmpstr(const void *a, const void *b)
 	return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
+/* is this file in the directory with descriptor dir a program? */
 static int
-isprog(const char *dir, const char *name)
+isprog(int dir, const char *name)
 {
-	char file[4096];
 	struct stat st;
 
-	snprintf(file, sizeof(file), "%s/%s", dir, name);
-	return name[0] != '.' && !stat(file, &st) && S_ISREG(st.st_mode) &&
-	       !access(file, X_OK);
+	return name[0] != '.' && !fstatat(dir, name, &st, 0) &&
+	       S_ISREG(st.st_mode) && !faccessat(dir, name, X_OK, 0);
 }
 
 /*
@@ -544,14 +548,14 @@ loadprogs(void)
 		if (!(d = opendir(dir)))
 			continue;
 		while ((e = readdir(d))) {
-			if (!isprog(dir, e->d_name))
+			if (!isprog(dirfd(d), e->d_name))
 				continue;
 			n = strlen(e->d_name) + 1;
 			if (len + n > size) {
-				size = 2 * size + 4096;
-				if (!(p = realloc(names, size)))
+				if (!(p = realloc(names, 2 * size + 4096)))
 					break;
 				names = p;
+				size = 2 * size + 4096;
 			}
 			memcpy(names + len, e->d_name, n);
 			len += n;
@@ -598,19 +602,17 @@ execmenu(void)
 	char typed[256] = "", line[300], buf[8];
 	KeySym ks, base;
 	XEvent ev;
-	Window dw;
 	Rect m;
-	unsigned int du;
 	int i, k, len, first, count, rows, shown, top = 0, sel = 0;
-	int sx, sy, di, x, y, w, ctrl, alt, all = 0, ready = 0, run = 0;
+	int sx, sy, x, y, w, ctrl, alt, all = 0, ready = 0, run = 0, mouse;
 	int ih = lineheight(), b = conf.menuborder;
 
 	if (XGrabKeyboard(dpy, root, True, GrabModeAsync, GrabModeAsync,
 	                  CurrentTime) != GrabSuccess)
 		return;
-	grab(CurNormal);	/* the mouse works too, if we get it */
+	mouse = grab(CurNormal);	/* the mouse works too, if we get it */
 	loadprogs();
-	XQueryPointer(dpy, root, &dw, &dw, &sx, &sy, &di, &di, &du);
+	getptr(&sx, &sy);
 	m = monat(sx, sy);
 	rows = MAX(1, MIN(MAXROWS, (m.h - 2 * b) / ih - 1));
 	for (;;) {
@@ -648,27 +650,35 @@ execmenu(void)
 		XMapRaised(dpy, menuwin);
 		drawmenu(items, shown + 1, w, ih, count ? sel - top + 1 : -1, 0);
 
-		XMaskEvent(dpy, KeyPressMask | MOUSEMASK | ExposureMask, &ev);
+		/* the mouse moves a lot: draw only when it is on another line.
+		 * motion and button events keep x_root and y_root
+		 * in the same place, so xbutton works for both */
+		do {
+			XMaskEvent(dpy, KeyPressMask | MOUSEMASK | ExposureMask, &ev);
+			if (ev.type == Expose)
+				break;
+			/* a program let go of the mouse. Take it, or this click
+			 * stays unanswered and everything freezes */
+			if (!mouse)
+				mouse = grab(CurNormal);
+			i = lineat(ev.xbutton.x_root - x - b,
+			           ev.xbutton.y_root - y - b, w, ih, shown + 1);
+		} while (ev.type == MotionNotify && (i <= 0 || top + i - 1 == sel));
 		if (ev.type == Expose)
 			continue;	/* the loop draws it again */
 		if (ev.type != KeyPress) {
-			/* the line under the mouse. 0 is the typed line or outside.
-			 * motion and button events keep x_root and y_root
-			 * in the same place, so xbutton works for both */
-			k = ev.xbutton.x_root - x - b;
-			i = ev.xbutton.y_root - y - b;
-			i = (k >= 0 && k < w && i >= ih) ? i / ih : 0;
-			if (i > shown)
-				i = 0;
-			if (i > 0)
+			if (ev.type != MotionNotify && iswheel(&ev)) {
+				if (ev.type == ButtonPress && ev.xbutton.button == Button4)
+					sel--;
+				else if (ev.type == ButtonPress && ev.xbutton.button == Button5)
+					sel++;
+				continue;
+			}
+			if (i > 0)	/* 0 is the typed line */
 				sel = top + i - 1;
-			if (ev.type == ButtonPress && ev.xbutton.button == Button4)
-				sel = MAX(0, sel - 1);
-			else if (ev.type == ButtonPress && ev.xbutton.button == Button5)
-				sel++;
-			else if (ev.type == ButtonPress)
+			if (ev.type == ButtonPress) {
 				ready = 1;
-			else if (ev.type == ButtonRelease && ready) {
+			} else if (ev.type == ButtonRelease && ready) {
 				run = i > 0;	/* a click outside closes the menu */
 				break;
 			}
@@ -715,7 +725,11 @@ execmenu(void)
 		}
 	}
 	XUnmapWindow(dpy, menuwin);
-	ungrab();
+	/* another program has the mouse: do not wait for its buttons */
+	if (mouse)
+		ungrab();
+	else
+		XUngrabKeyboard(dpy, CurrentTime);
 	if (run)
 		spawn(count > 0 ? progs[first + sel] : typed);
 	freeprogs();
