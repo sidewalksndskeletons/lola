@@ -62,6 +62,18 @@ monat(int x, int y)
 	return mons[0];
 }
 
+/* where the pointer is. returns the buttons and modifiers that are down */
+unsigned int
+getptr(int *x, int *y)
+{
+	Window dw;
+	unsigned int mask;
+	int di;
+
+	XQueryPointer(dpy, root, &dw, &dw, x, y, &di, &di, &mask);
+	return mask;
+}
+
 static void
 updatemons(void)
 {
@@ -70,21 +82,14 @@ updatemons(void)
 
 	nmons = 0;
 	if (hasrandr && (m = XRRGetMonitors(dpy, root, True, &n))) {
-		for (i = 0; i < n && nmons < MAXMONS; i++) {
-			mons[nmons].x = m[i].x;
-			mons[nmons].y = m[i].y;
-			mons[nmons].w = m[i].width;
-			mons[nmons].h = m[i].height;
-			nmons++;
-		}
+		for (i = 0; i < n && nmons < MAXMONS; i++)
+			mons[nmons++] = (Rect){ m[i].x, m[i].y, m[i].width,
+			                        m[i].height };
 		XRRFreeMonitors(m);
 	}
-	if (nmons == 0) {
-		mons[0].x = mons[0].y = 0;
-		mons[0].w = DisplayWidth(dpy, scr);
-		mons[0].h = DisplayHeight(dpy, scr);
-		nmons = 1;
-	}
+	if (nmons == 0)
+		mons[nmons++] = (Rect){ 0, 0, DisplayWidth(dpy, scr),
+		                        DisplayHeight(dpy, scr) };
 }
 
 /* read the config again and apply it */
@@ -122,7 +127,7 @@ reload(void)
 			todesk(c, conf.desktops - 1);
 		setborder(c);
 		grabbuttons(c, c == sel);
-		ewmhframe(c->win, c->fullscreen ? 0 : conf.borderwidth);
+		ewmhframe(c->win, border(c));
 	}
 	if (curdesk >= conf.desktops)
 		showdesk(conf.desktops - 1);
@@ -139,7 +144,9 @@ buttonpress(XEvent *e)
 	ptrx = ev->x_root;
 	ptry = ev->y_root;
 	if (!c) {
-		if (ev->window == root && b)
+		/* a window that does not use buttons passes them on to the
+		 * root window, but it is not the desktop */
+		if (b && ev->window == root && !wintoclient(ev->subwindow))
 			b->fn(NULL, &b->arg);
 		return;
 	}
@@ -157,7 +164,7 @@ static void
 keypress(XEvent *e)
 {
 	XKeyEvent *ev = &e->xkey;
-	Binding *b = findbinding(0, ev->state, XLookupKeysym(ev, 0));
+	Binding *b = findbinding(0, ev->state, ev->keycode);
 
 	ptrx = ev->x_root;
 	ptry = ev->y_root;
@@ -169,7 +176,8 @@ static void
 configurerequest(XEvent *e)
 {
 	XConfigureRequestEvent *ev = &e->xconfigurerequest;
-	XWindowChanges wc;
+	XWindowChanges wc = { ev->x, ev->y, ev->width, ev->height,
+	                      ev->border_width, ev->above, ev->detail };
 	Client *c = wintoclient(ev->window);
 
 	if (c && c->fullscreen) {
@@ -184,13 +192,6 @@ configurerequest(XEvent *e)
 		ev->value_mask &= ~(CWY | CWHeight);
 	if (c && c->maxh)
 		ev->value_mask &= ~(CWX | CWWidth);
-	wc.x = ev->x;
-	wc.y = ev->y;
-	wc.width = ev->width;
-	wc.height = ev->height;
-	wc.border_width = ev->border_width;
-	wc.sibling = ev->above;
-	wc.stack_mode = ev->detail;
 	if (c)
 		ev->value_mask &= ~CWBorderWidth;
 	XConfigureWindow(dpy, ev->window, ev->value_mask, &wc);
@@ -221,15 +222,12 @@ unmapnotify(XEvent *e)
 {
 	Client *c = wintoclient(e->xunmap.window);
 
-	if (!c) {
+	if (!c)
 		deldock(e->xunmap.window);
-		return;
-	}
-	if (c->ignore > 0 && !e->xunmap.send_event) {
+	else if (c->ignore > 0 && !e->xunmap.send_event)
 		c->ignore--;
-		return;
-	}
-	unmanage(c);
+	else
+		unmanage(c);
 }
 
 static void
@@ -314,16 +312,12 @@ static int
 xerror(Display *d, XErrorEvent *e)
 {
 	/* windows can vanish any time; ignore it */
-	(void)d;
-	(void)e;
 	return 0;
 }
 
 static int
 xerrorstart(Display *d, XErrorEvent *e)
 {
-	(void)d;
-	(void)e;
 	die("another window manager is running");
 	return 0;
 }
@@ -340,7 +334,7 @@ onsignal(int sig)
 static void
 setup(void)
 {
-	struct sigaction sa;
+	struct sigaction sa = { .sa_handler = onsignal };
 	XWindowAttributes wa;
 	Window dw, *wins;
 	unsigned int i, n;
@@ -364,8 +358,6 @@ setup(void)
 	XSetErrorHandler(xerror);
 
 	/* no SA_RESTART, so a signal wakes up poll() */
-	memset(&sa, 0, sizeof(sa));
-	sa.sa_handler = onsignal;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGHUP, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
@@ -413,10 +405,8 @@ static void
 run(void)
 {
 	XEvent ev;
-	struct pollfd p;
+	struct pollfd p = { .fd = ConnectionNumber(dpy), .events = POLLIN };
 
-	p.fd = ConnectionNumber(dpy);
-	p.events = POLLIN;
 	while (running) {
 		if (reloading) {
 			reloading = 0;
