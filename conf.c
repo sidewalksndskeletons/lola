@@ -8,63 +8,61 @@
 unsigned int numlock;
 
 /* the defaults are a config file too. ~/.lolarc comes after them */
-static const char *defaults[] = {
-	"font monospace:size=10",
-	"borderwidth 4",
-	"menuborder 2",
-	"moveamount 20",
-	"menupadding 16 2",
-	"desktops 4",
-	"focus click",
-	"menuselect click",
-	"dragrate 60",
-	"gap 0 0 0 0",
-	"terminal xterm",
-	"color active #55aaaa",
-	"color inactive #9eeeee",
-	"color urgent #dd5555",
-	"color background #777777",
-	"color menubg #eaffea",
-	"color menufg #000000",
-	"color menuselbg #448844",
-	"color menuselfg #eaffea",
-	"color menuborder #88cc88",
-	"bind-mouse 1 window-menu",
-	"bind-mouse 2 app-menu",
-	"bind-mouse 3 menu",
-	"bind-mouse 4-1 window-move",
-	"bind-mouse 4-2 menu",
-	"bind-mouse 4-3 window-resize",
-	"bind-key 4-Return terminal",
-	"bind-key 4-d exec-menu",
-	"bind-key 4-q close",
-	"bind-key 4-h hide",
-	"bind-key 4-f fullscreen",
-	"bind-key 4-m maximize",
-	"bind-key 4-c center",
-	"bind-key 4-Tab cycle",
-	"bind-key 4S-Tab rcycle",
-	"bind-key 4-Left move-left",
-	"bind-key 4-Right move-right",
-	"bind-key 4-Up move-up",
-	"bind-key 4-Down move-down",
-	"bind-key 4S-Left resize-left",
-	"bind-key 4S-Right resize-right",
-	"bind-key 4S-Up resize-up",
-	"bind-key 4S-Down resize-down",
-	"bind-key 4-1 desktop-1",
-	"bind-key 4-2 desktop-2",
-	"bind-key 4-3 desktop-3",
-	"bind-key 4-4 desktop-4",
-	"bind-key 4S-1 window-to-desktop-1",
-	"bind-key 4S-2 window-to-desktop-2",
-	"bind-key 4S-3 window-to-desktop-3",
-	"bind-key 4S-4 window-to-desktop-4",
-	"bind-key 4S-r reload",
-	"bind-key 4CS-r restart",
-	"bind-key 4S-q quit",
-	NULL
-};
+static const char defaults[] =
+	"font monospace:size=10\n"
+	"borderwidth 4\n"
+	"menuborder 2\n"
+	"moveamount 20\n"
+	"menupadding 16 2\n"
+	"desktops 4\n"
+	"focus click\n"
+	"menuselect click\n"
+	"dragrate 60\n"
+	"gap 0 0 0 0\n"
+	"terminal xterm\n"
+	"color active #55aaaa\n"
+	"color inactive #9eeeee\n"
+	"color urgent #dd5555\n"
+	"color background #777777\n"
+	"color menubg #eaffea\n"
+	"color menufg #000000\n"
+	"color menuselbg #448844\n"
+	"color menuselfg #eaffea\n"
+	"color menuborder #88cc88\n"
+	"bind-mouse 1 window-menu\n"
+	"bind-mouse 2 app-menu\n"
+	"bind-mouse 3 menu\n"
+	"bind-mouse 4-1 window-move\n"
+	"bind-mouse 4-2 menu\n"
+	"bind-mouse 4-3 window-resize\n"
+	"bind-key 4-Return terminal\n"
+	"bind-key 4-d exec-menu\n"
+	"bind-key 4-q close\n"
+	"bind-key 4-h hide\n"
+	"bind-key 4-f fullscreen\n"
+	"bind-key 4-m maximize\n"
+	"bind-key 4-c center\n"
+	"bind-key 4-Tab cycle\n"
+	"bind-key 4S-Tab rcycle\n"
+	"bind-key 4-Left move-left\n"
+	"bind-key 4-Right move-right\n"
+	"bind-key 4-Up move-up\n"
+	"bind-key 4-Down move-down\n"
+	"bind-key 4S-Left resize-left\n"
+	"bind-key 4S-Right resize-right\n"
+	"bind-key 4S-Up resize-up\n"
+	"bind-key 4S-Down resize-down\n"
+	"bind-key 4-1 desktop-1\n"
+	"bind-key 4-2 desktop-2\n"
+	"bind-key 4-3 desktop-3\n"
+	"bind-key 4-4 desktop-4\n"
+	"bind-key 4S-1 window-to-desktop-1\n"
+	"bind-key 4S-2 window-to-desktop-2\n"
+	"bind-key 4S-3 window-to-desktop-3\n"
+	"bind-key 4S-4 window-to-desktop-4\n"
+	"bind-key 4S-r reload\n"
+	"bind-key 4CS-r restart\n"
+	"bind-key 4S-q quit\n";
 
 /* functions you can bind */
 static void f_menu(Client *c, const Arg *a) { riomenu(); }
@@ -118,7 +116,7 @@ f_nudge(Client *c, const Arg *a)
 }
 
 static const struct {
-	const char *name;
+	char name[16];
 	Func fn;
 	int arg;
 } funcs[] = {
@@ -308,10 +306,9 @@ bind(int mouse, const char *combo, const char *fn)
 		warn("too many bindings at", combo);
 		return;
 	}
-	for (i = 0; i < sizeof(funcs) / sizeof(funcs[0]); i++)
-		if (!strcmp(fn, funcs[i].name))
-			break;
-	if (i < sizeof(funcs) / sizeof(funcs[0])) {
+	for (i = 0; i < LEN(funcs) && strcmp(fn, funcs[i].name); i++)
+		;
+	if (i < LEN(funcs)) {
 		b.fn = funcs[i].fn;
 		b.arg.i = funcs[i].arg;
 	} else if ((n = desknum(fn, "desktop-")) >= 0) {
@@ -413,23 +410,15 @@ freeconf(void)
 	memset(&conf, 0, sizeof(conf));
 }
 
-void
-loadconf(const char *path)
+static void
+readconf(const char *name, FILE *f)
 {
 	char buf[1024];
-	FILE *f;
-	int i, ch;
+	int ch;
 
-	freeconf();
-	file = "defaults";
-	for (i = 0; defaults[i]; i++) {
-		line = i + 1;
-		snprintf(buf, sizeof(buf), "%s", defaults[i]);
-		parseline(buf);
-	}
-	if (!path || !(f = fopen(path, "r")))
+	if (!f)
 		return;
-	file = path;
+	file = name;
 	for (line = 1; fgets(buf, sizeof(buf), f); line++) {
 		/* too long: skip the rest, it is not a line of its own */
 		if (!strchr(buf, '\n') && !feof(f)) {
@@ -441,6 +430,15 @@ loadconf(const char *path)
 		parseline(buf);
 	}
 	fclose(f);
+}
+
+void
+loadconf(const char *path)
+{
+	freeconf();
+	readconf("defaults", fmemopen((char *)defaults, sizeof(defaults) - 1, "r"));
+	if (path)
+		readconf(path, fopen(path, "r"));
 }
 
 /* which modifier is num lock? it changes from keyboard to keyboard */
@@ -485,15 +483,16 @@ grabkeys(void)
 	}
 }
 
-/* the binding for this key or button, or NULL */
+/* the binding for this keycode or button, or NULL. The keysym of a binding
+ * can be any one on the key, so look for the key that grabkeys() grabbed */
 Binding *
 findbinding(int mouse, unsigned int state, unsigned int code)
 {
-	int i;
+	Binding *b;
 
-	for (i = 0; i < conf.nbinds; i++)
-		if (conf.binds[i].mouse == mouse && conf.binds[i].code == code &&
-		    conf.binds[i].mods == cleanmask(state))
-			return &conf.binds[i];
+	for (b = conf.binds; b < conf.binds + conf.nbinds; b++)
+		if (b->mouse == mouse && b->mods == cleanmask(state) &&
+		    (mouse ? b->code : XKeysymToKeycode(dpy, b->code)) == code)
+			return b;
 	return NULL;
 }
