@@ -27,17 +27,17 @@ static const char *atomnames[NATOMS] = {
 	"_NET_FRAME_EXTENTS", "_NET_REQUEST_FRAME_EXTENTS",
 };
 
-static void
-setcards(Window w, Atom prop, long *v, int n)
+/* write n numbers (or atoms, or windows) to a property */
+void
+setprop(Window w, Atom prop, Atom type, void *v, int n)
 {
-	XChangeProperty(dpy, w, prop, XA_CARDINAL, 32, PropModeReplace,
-	                (unsigned char *)v, n);
+	XChangeProperty(dpy, w, prop, type, 32, PropModeReplace, v, n);
 }
 
 void
 setcard(Window w, Atom prop, long v)
 {
-	setcards(w, prop, &v, 1);
+	setprop(w, prop, XA_CARDINAL, &v, 1);
 }
 
 void
@@ -48,15 +48,12 @@ ewmhinit(void)
 	XInternAtoms(dpy, (char **)atomnames, NATOMS, False, atom);
 	/* a tiny window that says "a wm called lola is running" */
 	w = XCreateSimpleWindow(dpy, root, 0, 0, 1, 1, 0, 0, 0);
-	XChangeProperty(dpy, w, atom[NetCheck], XA_WINDOW, 32,
-	                PropModeReplace, (unsigned char *)&w, 1);
-	XChangeProperty(dpy, root, atom[NetCheck], XA_WINDOW, 32,
-	                PropModeReplace, (unsigned char *)&w, 1);
+	setprop(w, atom[NetCheck], XA_WINDOW, &w, 1);
+	setprop(root, atom[NetCheck], XA_WINDOW, &w, 1);
 	XChangeProperty(dpy, w, atom[NetWMName], atom[Utf8], 8,
 	                PropModeReplace, (unsigned char *)"lola", 4);
-	XChangeProperty(dpy, root, atom[NetSupported], XA_ATOM, 32,
-	                PropModeReplace, (unsigned char *)&atom[NetSupported],
-	                NATOMS - NetSupported);
+	setprop(root, atom[NetSupported], XA_ATOM, &atom[NetSupported],
+	        NATOMS - NetSupported);
 	ewmhclientlist();
 }
 
@@ -82,8 +79,7 @@ ewmhstacking(void)
 		return;
 	memcpy(last, w, n * sizeof(*w));
 	nlast = n;
-	XChangeProperty(dpy, root, atom[NetClientListStacking], XA_WINDOW, 32,
-	                PropModeReplace, (unsigned char *)w, n);
+	setprop(root, atom[NetClientListStacking], XA_WINDOW, w, n);
 }
 
 /* our windows, oldest first. Only when one comes or goes: bars read
@@ -97,8 +93,7 @@ ewmhclientlist(void)
 
 	for (c = clients; c && n < 1024; c = c->next)
 		w[n++] = c->win;
-	XChangeProperty(dpy, root, atom[NetClientList], XA_WINDOW, 32,
-	                PropModeReplace, (unsigned char *)w, n);
+	setprop(root, atom[NetClientList], XA_WINDOW, w, n);
 }
 
 void
@@ -110,8 +105,7 @@ ewmhactive(void)
 	if (w == last)
 		return;
 	last = w;
-	XChangeProperty(dpy, root, atom[NetActive], XA_WINDOW, 32,
-	                PropModeReplace, (unsigned char *)&w, 1);
+	setprop(root, atom[NetActive], XA_WINDOW, &w, 1);
 }
 
 const char *
@@ -130,15 +124,12 @@ void
 ewmhdesks(void)
 {
 	char names[MAXDESKS * NAMELEN];
-	long area[MAXDESKS * 4], view[MAXDESKS * 2] = { 0 }, size[2];
-	Rect r;
+	long area[MAXDESKS * 4], view[MAXDESKS * 2] = { 0 };
+	long size[] = { DisplayWidth(dpy, scr), DisplayHeight(dpy, scr) };
+	Rect r = workarea((Rect){ 0, 0, size[0], size[1] });
 	const char *s;
 	int i, len = 0;
 
-	r.x = r.y = 0;
-	r.w = size[0] = DisplayWidth(dpy, scr);
-	r.h = size[1] = DisplayHeight(dpy, scr);
-	r = workarea(r);
 	for (i = 0; i < conf.desktops; i++) {
 		s = deskname(i);
 		if (len + strlen(s) + 1 < sizeof(names)) {
@@ -151,9 +142,9 @@ ewmhdesks(void)
 		area[4 * i + 3] = r.h;
 	}
 	setcard(root, atom[NetNumDesks], conf.desktops);
-	setcards(root, atom[NetDeskGeometry], size, 2);
-	setcards(root, atom[NetDeskViewport], view, 2 * conf.desktops);
-	setcards(root, atom[NetWorkarea], area, 4 * conf.desktops);
+	setprop(root, atom[NetDeskGeometry], XA_CARDINAL, size, 2);
+	setprop(root, atom[NetDeskViewport], XA_CARDINAL, view, 2 * conf.desktops);
+	setprop(root, atom[NetWorkarea], XA_CARDINAL, area, 4 * conf.desktops);
 	XChangeProperty(dpy, root, atom[NetDeskNames], atom[Utf8], 8,
 	                PropModeReplace, (unsigned char *)names, len);
 }
@@ -164,47 +155,28 @@ ewmhdesk(Client *c)
 	setcard(c->win, atom[NetWMDesk], c->desk);	/* STICKY: 0xffffffff */
 }
 
-/* the states lola keeps track of */
-static int
-ours(Atom a)
-{
-	return a == atom[NetFullscreen] || a == atom[NetMaxV] ||
-	       a == atom[NetMaxH] || a == atom[NetHidden] ||
-	       a == atom[NetAttention] || a == atom[NetSticky] ||
-	       a == atom[NetAbove];
-}
-
 void
 ewmhstate(Client *c)
 {
-	long old[32];
-	Atom a[40];
+	/* the states lola keeps track of, in the order of their atoms */
+	int on[NSTATES] = { c->fullscreen, c->maxv, c->maxh, c->hidden,
+	                    c->urgent, c->desk == STICKY, c->above };
+	long old[32], *ours = (long *)&atom[NetFullscreen];
+	Atom a[32 + NSTATES];
 	int i, n, k = 0;
 
 	/* keep the states we do not know, like "skip taskbar" */
 	n = getcards(c->win, atom[NetWMState], old, 32);
 	for (i = 0; i < n; i++)
-		if (!ours(old[i]))
+		if (!inlist(ours, NSTATES, old[i]))
 			a[k++] = old[i];
-	if (c->fullscreen)
-		a[k++] = atom[NetFullscreen];
-	if (c->maxv)
-		a[k++] = atom[NetMaxV];
-	if (c->maxh)
-		a[k++] = atom[NetMaxH];
-	if (c->hidden)
-		a[k++] = atom[NetHidden];
-	if (c->urgent)
-		a[k++] = atom[NetAttention];
-	if (c->desk == STICKY)
-		a[k++] = atom[NetSticky];
-	if (c->above)
-		a[k++] = atom[NetAbove];
+	for (i = 0; i < NSTATES; i++)
+		if (on[i])
+			a[k++] = ours[i];
 	/* nothing changed: do not wake the program up for nothing */
 	if (k == n && !memcmp(a, old, n * sizeof(*a)))
 		return;
-	XChangeProperty(dpy, c->win, atom[NetWMState], XA_ATOM, 32,
-	                PropModeReplace, (unsigned char *)a, k);
+	setprop(c->win, atom[NetWMState], XA_ATOM, a, k);
 }
 
 /* states a new window asks for before it is shown */
@@ -232,7 +204,7 @@ ewmhframe(Window w, int b)
 {
 	long ext[4] = { b, b, b, b };
 
-	setcards(w, atom[NetFrameExtents], ext, 4);
+	setprop(w, atom[NetFrameExtents], XA_CARDINAL, ext, 4);
 }
 
 /* is want one of the n atoms in a? (atoms are numbers too) */
@@ -322,7 +294,7 @@ getname(Window w, char *buf, size_t size)
 int
 sendprotocol(Client *c, Atom proto)
 {
-	XEvent ev;
+	XEvent ev = { 0 };
 	Atom *p;
 	int n, found = 0;
 
@@ -332,13 +304,11 @@ sendprotocol(Client *c, Atom proto)
 	}
 	if (!found)
 		return 0;
-	memset(&ev, 0, sizeof(ev));
-	ev.type = ClientMessage;
-	ev.xclient.window = c->win;
-	ev.xclient.message_type = atom[WMProtocols];
-	ev.xclient.format = 32;
-	ev.xclient.data.l[0] = proto;
-	ev.xclient.data.l[1] = CurrentTime;
+	ev.xclient = (XClientMessageEvent){
+		.type = ClientMessage, .window = c->win,
+		.message_type = atom[WMProtocols], .format = 32,
+		.data.l = { proto, CurrentTime },
+	};
 	XSendEvent(dpy, c->win, False, NoEventMask, &ev);
 	return 1;
 }
@@ -381,12 +351,10 @@ netstate(Client *c, Atom a, long action)
 static void
 moveresize(Client *c, long *l)
 {
-	Window dw;
-	unsigned int mask;
-	int di;
+	int x, y;
 
-	XQueryPointer(dpy, root, &dw, &dw, &di, &di, &di, &di, &mask);
-	if (l[2] <= 8 && !(mask & (Button1Mask | Button2Mask | Button3Mask)))
+	if (l[2] <= 8 && !(getptr(&x, &y) &
+	                   (Button1Mask | Button2Mask | Button3Mask)))
 		return;	/* the button is already up */
 	ptrx = l[0];
 	ptry = l[1];
@@ -394,7 +362,7 @@ moveresize(Client *c, long *l)
 		drag(c, 8, 0);	/* move with the keyboard: same thing here */
 	else if (l[2] == 9)
 		drag(c, 4, 1);	/* resize with the keyboard */
-	else if (l[2] >= 0 && l[2] <= 8)
+	else
 		drag(c, l[2], 0);
 }
 
